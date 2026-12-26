@@ -123,11 +123,11 @@ spec:
                     - mlkem1024
                     type: string
                   maxWakesPerBoard:
-                    default: 20
+                    default: 1000000
                     description: MaxWakesPerBoard bounds total automatic agent wakes
                       across a single board's lifetime.
                     format: int32
-                    maximum: 200
+                    maximum: 2147483646
                     minimum: 1
                     type: integer
                   retentionDays:

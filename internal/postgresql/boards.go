@@ -451,7 +451,7 @@ func (s *Store) CreateBoard(ctx context.Context, b Board, members []BoardMember)
 			b.Status = BoardOpen
 		}
 		if b.MaxWakes == 0 {
-			b.MaxWakes = 20
+			b.MaxWakes = 1000000
 		}
 		if b.IdleSandboxTTLSec == 0 {
 			b.IdleSandboxTTLSec = 900

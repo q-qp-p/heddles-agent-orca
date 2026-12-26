@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `TenantConfig.spec.boards.maxWakesPerBoard` now defaults to 1,000,000 (was 20) and accepts up to 2,147,483,646 (was 200). Needs the new TenantConfig CRD and operator image. A TenantConfig that already stores a value, and boards that already exist, keep their limit.
+
 ### Security
 - **MCP tools keep their side-effect class:** the model-router dropped `Tool.spec.sideEffect` when it replaced a Tool with the tools discovered from its MCP server, so an MCP Tool marked `actuate` ran without the approval that class needs. The class now carries over, and `MCPServer.spec.toolSideEffects` classifies a server's tools by name. Needs the new MCPServer CRD and both the operator and model-router images.
 - **Egress hardening, SA token isolation, and `TenantConfig.spec.requireSandbox` enforcement (Phase 3):** Added `TenantConfig.spec.{egress.allowedHosts,defaultSandboxClass,requireSandbox}` and `SandboxClass.spec.allowedHosts`; disabled default Kubernetes ServiceAccount token automounting (`automountServiceAccountToken: false`) in `EnforcePodSecurity` and restricted projected `TokenReview` SA tokens to non-agent sidecars (`model-router`); added `EGRESS_POLICY_MODE` (`audit | enforce`) with `agentorca_egress_policy_violations_total` blocking direct port-443/6443 and `169.254.169.254/32` egress in `enforce` mode; updated `AgentValidator` to reject unsandboxed Agents when their `TenantConfig` sets `requireSandbox: true`.

@@ -105,10 +105,10 @@ func TestValidateTenantBoards(t *testing.T) {
 	}{
 		{"nil", nil, ""},
 		{"empty", &agentorcav1alpha1.TenantBoardsSpec{}, ""},
-		{"full", &agentorcav1alpha1.TenantBoardsSpec{DefaultPolicy: "restricted", KEM: "mlkem1024", MaxWakesPerBoard: 200, RetentionDays: 1, IdleSandboxTTL: ok}, ""},
+		{"full", &agentorcav1alpha1.TenantBoardsSpec{DefaultPolicy: "restricted", KEM: "mlkem1024", MaxWakesPerBoard: 2147483646, RetentionDays: 1, IdleSandboxTTL: ok}, ""},
 		{"isolated default not allowed", &agentorcav1alpha1.TenantBoardsSpec{DefaultPolicy: "isolated"}, "tenant or restricted"},
 		{"bad kem", &agentorcav1alpha1.TenantBoardsSpec{KEM: "x25519"}, "kem"},
-		{"wakes too high", &agentorcav1alpha1.TenantBoardsSpec{MaxWakesPerBoard: 201}, "maxWakesPerBoard"},
+		{"wakes too high", &agentorcav1alpha1.TenantBoardsSpec{MaxWakesPerBoard: 2147483647}, "maxWakesPerBoard"},
 		{"wakes negative", &agentorcav1alpha1.TenantBoardsSpec{MaxWakesPerBoard: -1}, "maxWakesPerBoard"},
 		{"retention negative", &agentorcav1alpha1.TenantBoardsSpec{RetentionDays: -1}, "retentionDays"},
 		{"ttl negative", &agentorcav1alpha1.TenantBoardsSpec{IdleSandboxTTL: neg}, "idleSandboxTTL"},

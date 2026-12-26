@@ -58,7 +58,7 @@ spec:
   boards:
     defaultPolicy: tenant        # "tenant" (default) or "restricted" (zero-trust)
     kem: mlkem1024-p384          # "mlkem1024-p384" (default) or "mlkem1024" (pure CNSA 2.0)
-    maxWakesPerBoard: 20         # 1..200 (default 20)
+    maxWakesPerBoard: 1000000    # 1..2147483646 (default 1000000)
     idleSandboxTTL: 15m          # how long idle per-(board, agent) sandboxes stay warm
     retentionDays: 90            # closed board retention (default 90)
 ```
