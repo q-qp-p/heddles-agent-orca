@@ -236,6 +236,12 @@ aoctl admin tenants delete acme
 When creating a tenant, the response includes the one-time `clientSecret` —
 save it immediately; it is not retrievable afterwards.
 
+### `aoctl mcp`
+
+`aoctl mcp serve` runs a Model Context Protocol server on stdio, so MCP clients
+can use your agents, runs, tasks, workflows and boards as tools. See
+[mcp-server.md](mcp-server.md).
+
 ### `aoctl acp`
 
 The ACP bridge lets editors like Zed connect to your remotely-hosted

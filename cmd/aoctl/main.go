@@ -1274,6 +1274,28 @@ func (s *settings) cachedOIDCRefresh(ctx context.Context) (string, error) {
 	return newID, nil
 }
 
+// keepTokenFresh lets a long-lived command (`acp serve`, `mcp serve`) outlive
+// its OIDC id_token. For a saved OIDC login with a refresh token, a background
+// refresher renews the token ahead of expiry and the HTTP transport refreshes
+// and retries any request rejected with a 401. An explicit --token is left
+// alone: the caller owns it.
+func (s *settings) keepTokenFresh(ctx context.Context, client *Client) {
+	if s.tokenFromFlag {
+		return
+	}
+	refresh, ok := s.oidcRefreshCallback()
+	if !ok {
+		return
+	}
+	client.refresh = refresh
+	base := client.HTTP.Transport
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	client.HTTP.Transport = &refreshableTransport{base: base, owner: client}
+	go s.runTokenRefresher(ctx, client)
+}
+
 // tokenRefreshInterval bounds how often the proactive refresher checks the
 // cached session. refreshableTransport's 401-retry is the safety net for any
 // request that expires between ticks; the callback is a no-op (cheap, no network)
@@ -1773,7 +1795,7 @@ Obtain one via 'kubectl create token agentorca-admin -n agent-orca-system' or th
 	root.AddCommand(admin)
 
 	// ACP bridge: expose agent-orca agents to editors (Zed/ACP) over stdio.
-	root.AddCommand(newACPCommand(s))
+	root.AddCommand(newACPCommand(s), newMCPCommand(s))
 
 	return root, s
 }

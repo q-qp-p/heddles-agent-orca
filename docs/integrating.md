@@ -6,6 +6,7 @@ agent-orca from external software. Choose your level:
 | Goal | Use |
 |------|-----|
 | Quick scripted integration | `aoctl` CLI |
+| Use agent-orca from an MCP client or agent harness | [`aoctl mcp serve`](mcp-server.md) |
 | Embed in an application | Python SDK (`pip install agentorca`) or Go client |
 | Full control / custom language | The External Task API over HTTP (contract: `GET /<endpoint>/openapi.json`) |
 | Discover agents & self-service run | ACP API (`GET /agents`, `GET /agents/{name}`, `POST /agents/{name}/run`) |

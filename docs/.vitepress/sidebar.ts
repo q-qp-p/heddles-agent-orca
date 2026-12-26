@@ -32,7 +32,7 @@ const groups: { text: string; pages: string[] }[] = [
   {
     text: 'Integrations',
     pages: [
-      'integrating', 'integrations', 'inbound-channels', 'chat-channels',
+      'integrating', 'mcp-server', 'integrations', 'inbound-channels', 'chat-channels',
       'egress-sinks', 'enterprise-integration',
     ],
   },
