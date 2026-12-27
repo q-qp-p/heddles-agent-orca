@@ -81,10 +81,12 @@ func TestMCPToolsCallTheirRoutes(t *testing.T) {
 	}{
 		{"list_agents", mcpArgs{}, "GET /agents?limit=1000"},
 		{"get_agent", mcpArgs{Agent: "a"}, "GET /agents/a"},
-		{"start_run", mcpArgs{Agent: "a", Task: "t", SessionID: "s1"},
+		{"get_routing", mcpArgs{}, "GET /routing"},
+		{"start_run", mcpArgs{Agent: "a", Task: "t", SessionID: "s1", ContentType: "application/json"},
 			`POST /agents/a/run {"input":[{"role":"user","parts":[` +
-				`{"content_type":"text/plain","content":"t"}]}],"session_id":"s1"}`},
+				`{"content_type":"application/json","content":"t"}]}],"session_id":"s1"}`},
 		{"get_run", mcpArgs{RunID: "r1"}, "GET /runs/r1"},
+		{"get_run_events", mcpArgs{RunID: "r1"}, "GET /runs/r1/events"},
 		{"reply_run", mcpArgs{RunID: "r1", Answer: "yes"}, `POST /runs/r1 {"await_resume":{"answer":"yes"}}`},
 		{"cancel_run", mcpArgs{RunID: "r1"}, "POST /runs/r1/cancel"},
 		{"get_session", mcpArgs{SessionID: "s1"}, "GET /session/s1"},
@@ -119,16 +121,131 @@ func TestMCPToolsCallTheirRoutes(t *testing.T) {
 	}
 }
 
+func TestMCPUIToolsCallTheirRoutes(t *testing.T) {
+	client, seen := fakeOrca(t)
+	client.UI = client.ACP + "/ui"
+	ten := 10
+	nsName := mcpArgs{Namespace: "eng", Name: "nightly"}
+	cases := []struct {
+		tool string
+		args mcpArgs
+		want string
+	}{
+		{"list_approvals", mcpArgs{Status: "pending", RunID: "r1", Namespace: "eng"},
+			"GET /ui/api/approvals?namespace=eng&run=r1&status=pending"},
+		{"decide_approval", mcpArgs{ApprovalID: "ap1", Decision: "approve", Reason: "ok"},
+			`POST /ui/api/approvals/ap1/approve {"reason":"ok"}`},
+		{"list_workflows", mcpArgs{Namespace: "eng", Mode: "template"},
+			"GET /ui/api/workflows?mode=template&namespace=eng"},
+		{"get_workflow", nsName, "GET /ui/api/workflows/eng/nightly"},
+		{"retry_workflow_step", mcpArgs{Namespace: "eng", Name: "nightly", Step: "build"},
+			"POST /ui/api/workflows/eng/nightly/steps/build/retry"},
+		{"list_schedules", mcpArgs{Namespace: "eng"}, "GET /ui/api/schedules?namespace=eng"},
+		{"get_schedule_runs", nsName, "GET /ui/api/schedules/eng/nightly/runs"},
+		{"suspend_schedule", nsName, "POST /ui/api/schedules/eng/nightly/suspend"},
+		{"resume_schedule", nsName, "POST /ui/api/schedules/eng/nightly/resume"},
+		{"trigger_schedule", nsName, "POST /ui/api/schedules/eng/nightly/run"},
+		{"list_knowledge_bases", mcpArgs{Namespace: "eng"}, "GET /ui/api/knowledgebases?namespace=eng"},
+		{"list_kb_documents", nsName, "GET /ui/api/knowledge/eng/nightly/documents"},
+		{"put_kb_document", mcpArgs{Namespace: "eng", Name: "docs", Doc: "guide.md", Content: "# Hello"},
+			"PUT /ui/api/knowledge/eng/docs/documents/guide.md # Hello"},
+		{"delete_kb_document", mcpArgs{Namespace: "eng", Name: "docs", Doc: "guide.md"},
+			"DELETE /ui/api/knowledge/eng/docs/documents/guide.md"},
+		{"get_costs", mcpArgs{Namespace: "eng"}, "GET /ui/api/costs?namespace=eng"},
+		{"get_fleet", mcpArgs{}, "GET /ui/api/fleet"},
+		{"get_system_status", mcpArgs{}, "GET /ui/api/system/status"},
+		{"list_alerts", mcpArgs{}, "GET /ui/api/system/alerts"},
+		{"list_run_history", mcpArgs{Agent: "coder", Phase: "Succeeded", Limit: &ten},
+			"GET /ui/api/runs/history?agentRef=coder&limit=10&phase=Succeeded"},
+		{"list_audit_events", mcpArgs{Kind: "Agent", Namespace: "eng", Limit: &ten},
+			"GET /ui/api/audit?kind=Agent&limit=10&namespace=eng"},
+		{"list_eval_datasets", mcpArgs{Namespace: "eng", Agent: "coder"},
+			"GET /ui/api/evals/datasets?agent=coder&namespace=eng"},
+		{"list_eval_experiments", mcpArgs{Namespace: "eng", DatasetID: 7},
+			"GET /ui/api/evals/experiments?datasetId=7&namespace=eng"},
+		{"get_eval_experiment", mcpArgs{ExperimentID: "42", View: "summary"},
+			"GET /ui/api/evals/experiments/42/summary"},
+		{"start_eval_experiment", mcpArgs{DatasetID: 7, Name: "exp1", Arms: []map[string]any{{"label": "a"}}},
+			`POST /ui/api/evals/experiments {"arms":[{"label":"a"}],"datasetId":7,"name":"exp1"}`},
+		{"cancel_eval_experiment", mcpArgs{ExperimentID: "42"},
+			"POST /ui/api/evals/experiments/42/cancel"},
+		{"list_routing_events", mcpArgs{Namespace: "eng", Limit: &ten},
+			"GET /ui/api/routing-events?limit=10&namespace=eng"},
+		{"list_routing_recommendations", mcpArgs{Namespace: "eng"},
+			"GET /ui/api/routing/recommendations?namespace=eng"},
+		{"act_routing_recommendation", mcpArgs{Namespace: "eng", Name: "rec1", Action: "requestApply"},
+			`POST /ui/api/routing/recommendations/eng/rec1/action {"action":"requestApply"}`},
+		{"list_resources", mcpArgs{Kind: "agents", Namespace: "eng"},
+			"GET /ui/api/resources/agents?namespace=eng"},
+		{"get_resource", mcpArgs{Kind: "agents", Namespace: "eng", Name: "coder"},
+			"GET /ui/api/resources/agents/eng/coder"},
+		{"create_resource", mcpArgs{Kind: "agents", Manifest: map[string]any{"kind": "Agent"}},
+			`POST /ui/api/resources/agents {"kind":"Agent"}`},
+		{"update_resource", mcpArgs{
+			Kind: "agents", Namespace: "eng", Name: "coder", Manifest: map[string]any{"kind": "Agent"},
+		}, `PUT /ui/api/resources/agents/eng/coder {"kind":"Agent"}`},
+		{"delete_resource", mcpArgs{Kind: "agents", Namespace: "eng", Name: "coder"},
+			"DELETE /ui/api/resources/agents/eng/coder"},
+		{"get_builder_options", mcpArgs{Namespace: "eng"}, "GET /ui/api/builder/options?namespace=eng"},
+		{"publish_agent", mcpArgs{Namespace: "eng", Name: "coder"}, "POST /ui/api/agents/eng/coder/publish"},
+	}
+	if len(cases) != len(mcpUITools()) {
+		t.Fatalf("%d cases for %d UI tools", len(cases), len(mcpUITools()))
+	}
+	for i, tc := range cases {
+		if got := mcpUITools()[i].Name; got != tc.tool {
+			t.Errorf("UI tool %d is %q, want %q", i, got, tc.tool)
+		}
+		if _, err := client.callMCPTool(context.Background(), tc.tool, tc.args); err != nil {
+			t.Errorf("%s: %v", tc.tool, err)
+		}
+		if got := seen(); len(got) != 1 || got[0] != tc.want {
+			t.Errorf("%s sent %q, want %q", tc.tool, got, tc.want)
+		}
+	}
+	// Also test unpublish_agent (DELETE)
+	unpub := mcpArgs{Namespace: "eng", Name: "coder", Unpublish: true}
+	if _, err := client.callMCPTool(context.Background(), "publish_agent", unpub); err != nil {
+		t.Errorf("publish_agent unpublish: %v", err)
+	}
+	if got := seen(); len(got) != 1 || got[0] != "DELETE /ui/api/agents/eng/coder/publish" {
+		t.Errorf("publish_agent unpublish sent %q", got)
+	}
+}
+
+func TestMCPUIToolsGating(t *testing.T) {
+	client, _ := fakeOrca(t)
+	if got, want := len(client.mcpTools()), len(mcpTools()); got != want {
+		t.Fatalf("without UI endpoint: %d tools, want %d", got, want)
+	}
+	_, err := client.callMCPTool(context.Background(), "list_approvals", mcpArgs{})
+	if err == nil || !strings.Contains(err.Error(), "ui-endpoint") {
+		t.Fatalf("expected ui-endpoint error, got %v", err)
+	}
+	client.UI = client.ACP
+	if got, want := len(client.mcpTools()), len(mcpTools())+len(mcpUITools()); got != want {
+		t.Fatalf("with UI endpoint: %d tools, want %d", got, want)
+	}
+}
+
 func TestMCPBadArgumentsNeverReachTheServer(t *testing.T) {
 	client, seen := fakeOrca(t)
+	client.UI = client.ACP + "/ui"
 	for tool, args := range map[string]mcpArgs{
-		"get_agent":          {Agent: "../runs"},
-		"start_run":          {Agent: "a", Task: " "},
-		"get_board":          {Namespace: "..", BoardID: "b"},
-		"get_board_artifact": {Namespace: "n", BoardID: "b", Name: "../x"},
-		"start_workflow":     {Template: "a/b"},
-		"rate_run":           {RunID: "r", Rating: 5},
-		"nope":               {},
+		"get_agent":                  {Agent: "../runs"},
+		"start_run":                  {Agent: "a", Task: " "},
+		"get_board":                  {Namespace: "..", BoardID: "b"},
+		"get_board_artifact":         {Namespace: "n", BoardID: "b", Name: "../x"},
+		"start_workflow":             {Template: "a/b"},
+		"rate_run":                   {RunID: "r", Rating: 5},
+		"decide_approval":            {ApprovalID: "a1", Decision: "maybe"},
+		"put_kb_document":            {Namespace: "n", Name: "kb", Doc: "../x", Content: "hi"},
+		"get_eval_experiment":        {ExperimentID: "1", View: "bogus"},
+		"start_eval_experiment":      {DatasetID: 0, Name: "e"},
+		"act_routing_recommendation": {Namespace: "n", Name: "r", Action: "delete"},
+		"list_resources":             {Kind: "secrets"},
+		"create_resource":            {Kind: "agents"},
+		"nope":                       {},
 	} {
 		if _, err := client.callMCPTool(context.Background(), tool, args); err == nil {
 			t.Errorf("%s accepted %+v", tool, args)

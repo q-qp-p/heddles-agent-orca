@@ -63,8 +63,11 @@ Client configuration:
 
   {"mcpServers": {"agent-orca": {"command": "aoctl", "args": ["mcp", "serve"]}}}
 
-Set --endpoint (External Task API) and --acp-endpoint (ACP API) if they are not
-in the saved login.
+Set --endpoint (External Task API), --acp-endpoint (ACP API), and optionally
+--ui-endpoint (UI API) if they are not in the saved login or environment. When
+--ui-endpoint (or $AOCTL_UI_ENDPOINT) is set, additional tools for approvals,
+workflows, schedules, knowledge bases, costs, evaluations, routing insights,
+and CRD resources are exposed.
 
 With --listen the server speaks MCP's Streamable HTTP transport instead, for use
 behind a proxy that signs users in. It uses no saved login: each request must
@@ -82,6 +85,8 @@ carry its user's token in --token-header.`,
 	serve.Flags().StringVar(&listen, "listen", "", "serve over HTTP on this address, e.g. :8080")
 	serve.Flags().StringVar(&tokenHeader, "token-header", "Authorization",
 		"with --listen, the request header that carries the user's token")
+	serve.Flags().StringVar(&s.ui, "ui-endpoint", "",
+		"UI API base URL (enables approvals, workflows, schedules, KBs, costs, evals, and resources; env: AOCTL_UI_ENDPOINT)")
 	mcp.AddCommand(serve)
 	return mcp
 }
@@ -90,9 +95,14 @@ func (s *settings) runMCPServe(ctx context.Context, in io.Reader, out io.Writer)
 	if s.token == "" {
 		return errors.New("no bearer token: run `aoctl login` first, or pass --token")
 	}
-	client := newClient(s.endpoint, s.acp, s.token, s.timeout, s.insecure)
+	client := s.client()
 	s.keepTokenFresh(ctx, client)
-	_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: task API %s, ACP API %s\n", client.Endpoint, client.ACP)
+	if client.UI != "" {
+		_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: task API %s, ACP API %s, UI API %s\n",
+			client.Endpoint, client.ACP, client.UI)
+	} else {
+		_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: task API %s, ACP API %s\n", client.Endpoint, client.ACP)
+	}
 	return serveMCP(ctx, client, in, out)
 }
 
@@ -102,9 +112,15 @@ func (s *settings) runMCPListen(ctx context.Context, address, tokenHeader string
 		return err
 	}
 	// No token: every request brings its own.
-	client := newClient(s.endpoint, s.acp, "", s.timeout, s.insecure)
-	_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: listening on %s, task API %s, ACP API %s\n",
-		listener.Addr(), client.Endpoint, client.ACP)
+	client := s.client()
+	client.token = ""
+	if client.UI != "" {
+		_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: listening on %s, task API %s, ACP API %s, UI API %s\n",
+			listener.Addr(), client.Endpoint, client.ACP, client.UI)
+	} else {
+		_, _ = fmt.Fprintf(s.errw, "aoctl mcp serve: listening on %s, task API %s, ACP API %s\n",
+			listener.Addr(), client.Endpoint, client.ACP)
+	}
 	return serveMCPHTTP(ctx, listener, mcpHTTPHandler(client, tokenHeader))
 }
 
@@ -205,7 +221,7 @@ func handleMCP(ctx context.Context, client *Client, req mcpRequest) (any, *mcpEr
 	case "ping":
 		return map[string]any{}, nil
 	case "tools/list":
-		return map[string]any{"tools": mcpTools()}, nil
+		return map[string]any{"tools": client.mcpTools()}, nil
 	case "tools/call":
 		var p struct {
 			Name      string  `json:"name"`
@@ -232,24 +248,35 @@ func mcpText(text string, isError bool) map[string]any {
 	return r
 }
 
-// mcpDo calls the API and returns the response body. A run that is still going
-// answers with an event stream that stays open: that is reported as in progress
-// and the stream is dropped, the run carries on.
+// mcpDo calls the API with an optional JSON body and returns the response body.
+// A run that is still going answers with an event stream that stays open: that
+// is reported as in progress and the stream is dropped, the run carries on.
 func (c *Client) mcpDo(ctx context.Context, method, target string, body any) ([]byte, error) {
+	if body == nil {
+		return c.mcpDoRaw(ctx, method, target, "", nil)
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return c.mcpDoRaw(ctx, method, target, "application/json", b)
+}
+
+func (c *Client) mcpDoText(ctx context.Context, method, target, text string) ([]byte, error) {
+	return c.mcpDoRaw(ctx, method, target, "text/plain; charset=utf-8", []byte(text))
+}
+
+func (c *Client) mcpDoRaw(ctx context.Context, method, target, contentType string, raw []byte) ([]byte, error) {
 	var reader io.Reader
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, err
-		}
-		reader = bodyReader(b)
+	if raw != nil {
+		reader = bodyReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
 		return nil, err
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
 	}
 	c.tokenAuth(req)
 	resp, err := c.HTTP.Do(req)

@@ -66,7 +66,7 @@ func mcpHTTPHandler(base *Client, tokenHeader string) http.Handler {
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		client := &Client{Endpoint: base.Endpoint, ACP: base.ACP, HTTP: base.HTTP, token: token}
+		client := &Client{Endpoint: base.Endpoint, ACP: base.ACP, UI: base.UI, HTTP: base.HTTP, token: token}
 		result, rpcErr := handleMCP(r.Context(), client, req)
 		mcpReply(w, http.StatusOK, mcpResponse{ID: req.ID, Result: result, Error: rpcErr})
 	})

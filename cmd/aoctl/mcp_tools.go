@@ -46,25 +46,49 @@ var mcpName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$`)
 
 // mcpArgs holds the arguments of every tool; each reads the ones in its schema.
 type mcpArgs struct {
-	Agent      string            `json:"agent"`
-	Task       string            `json:"task"`
-	SessionID  string            `json:"session_id"`
-	RunID      string            `json:"run_id"`
-	Answer     string            `json:"answer"`
-	Status     string            `json:"status"`
-	Rating     int               `json:"rating"`
-	Comment    string            `json:"comment"`
-	Template   string            `json:"template"`
-	Parameters map[string]string `json:"parameters"`
-	Namespace  string            `json:"namespace"`
-	BoardID    string            `json:"board_id"`
-	Name       string            `json:"name"`
-	Body       string            `json:"body"`
-	To         []string          `json:"to"`
-	Wake       *bool             `json:"wake"`
-	Since      *int              `json:"since"`
-	Limit      *int              `json:"limit"`
-	Version    *int              `json:"version"`
+	Agent          string            `json:"agent"`
+	Task           string            `json:"task"`
+	ContentType    string            `json:"content_type"`
+	SessionID      string            `json:"session_id"`
+	RunID          string            `json:"run_id"`
+	Answer         string            `json:"answer"`
+	Status         string            `json:"status"`
+	Rating         int               `json:"rating"`
+	Comment        string            `json:"comment"`
+	Template       string            `json:"template"`
+	Parameters     map[string]string `json:"parameters"`
+	Namespace      string            `json:"namespace"`
+	BoardID        string            `json:"board_id"`
+	Name           string            `json:"name"`
+	Body           string            `json:"body"`
+	To             []string          `json:"to"`
+	Wake           *bool             `json:"wake"`
+	Since          *int              `json:"since"`
+	Limit          *int              `json:"limit"`
+	Offset         *int              `json:"offset"`
+	Version        *int              `json:"version"`
+	ApprovalID     string            `json:"approval_id"`
+	Decision       string            `json:"decision"`
+	Reason         string            `json:"reason"`
+	Mode           string            `json:"mode"`
+	Step           string            `json:"step"`
+	Doc            string            `json:"doc"`
+	Content        string            `json:"content"`
+	Phase          string            `json:"phase"`
+	Search         string            `json:"search"`
+	Kind           string            `json:"kind"`
+	Manifest       map[string]any    `json:"manifest"`
+	Unpublish      bool              `json:"unpublish"`
+	Action         string            `json:"action"`
+	DatasetID      int64             `json:"dataset_id"`
+	ExperimentID   string            `json:"experiment_id"`
+	View           string            `json:"view"`
+	Arms           []map[string]any  `json:"arms"`
+	Repeats        int               `json:"repeats"`
+	BudgetUSD      float64           `json:"budget_usd"`
+	RunBudgetUSD   float64           `json:"run_budget_usd"`
+	TimeoutSeconds int               `json:"timeout_seconds"`
+	Concurrency    int               `json:"concurrency"`
 }
 
 type mcpTool struct {
@@ -103,6 +127,14 @@ func newMCPTool(name, description string, kind mcpKind, required, optional mcpPr
 	}
 }
 
+func (c *Client) mcpTools() []mcpTool {
+	tools := mcpTools()
+	if c != nil && strings.TrimSpace(c.UI) != "" {
+		tools = append(tools, mcpUITools()...)
+	}
+	return tools
+}
+
 func mcpTools() []mcpTool {
 	str := map[string]any{"type": "string"}
 	integer := map[string]any{"type": "integer", "minimum": 0}
@@ -117,11 +149,18 @@ func mcpTools() []mcpTool {
 		newMCPTool("list_agents", "List the agents you may use.", mcpRead, nil, nil),
 		newMCPTool("get_agent", "One agent: full description, capabilities and tools.", mcpRead,
 			mcpProps{"agent": str}, nil),
+		newMCPTool("get_routing",
+			`Check whether automatic agent routing (agent "auto") is enabled and which agents can be picked.`,
+			mcpRead, nil, nil),
 		newMCPTool("start_run", "Give an agent a task. Returns a run_id; poll get_run for the answer. "+
 			`Agent "auto" lets agent-orca pick one, if the tenant allows it. `+
-			"Pass the same session_id again to continue a conversation.", mcpWrite,
-			mcpProps{"agent": str, "task": str}, mcpProps{"session_id": str}),
+			"Pass the same session_id again to continue a conversation. "+
+			`Optional content_type defaults to "text/plain" (use "application/json" for JSON-input agents).`, mcpWrite,
+			mcpProps{"agent": str, "task": str}, mcpProps{"session_id": str, "content_type": str}),
 		newMCPTool("get_run", "Status and, once finished, the answer of a run.", mcpRead, mcpProps{"run_id": str}, nil),
+		newMCPTool("get_run_events",
+			"Trace and lifecycle events of a run (tool calls, guardrails, model routing, errors).",
+			mcpRead, mcpProps{"run_id": str}, nil),
 		newMCPTool("reply_run", "Answer the question a run is waiting on. Returns the run_id that carries on.",
 			mcpWrite, mcpProps{"run_id": str, "answer": str}, nil),
 		newMCPTool("cancel_run", "Stop a running run.", mcpDestructive, mcpProps{"run_id": str}, nil),
@@ -135,8 +174,10 @@ func mcpTools() []mcpTool {
 		newMCPTool("rate_run", "Rate how a run's models were chosen: 1 is thumbs up, -1 is thumbs down.", mcpWrite,
 			mcpProps{"run_id": str, "rating": map[string]any{"type": "integer", "enum": []int{1, -1}}},
 			mcpProps{"comment": str}),
-		newMCPTool("start_workflow", "Start a run of a workflow template. There is no tool to list templates, "+
-			"so take the name from the user.", mcpWrite, mcpProps{"template": str},
+		newMCPTool("start_workflow",
+			"Start a run of a workflow template. Pass the template name "+
+				"(use list_workflows with mode=template when UI API is configured).",
+			mcpWrite, mcpProps{"template": str},
 			mcpProps{"parameters": map[string]any{"type": "object", "additionalProperties": str}}),
 		newMCPTool("get_workflow_run", "Status, output and spend of a workflow run.", mcpRead,
 			mcpProps{"template": str, "run_id": str}, nil),
@@ -246,10 +287,14 @@ func (c *Client) callMCPTool(ctx context.Context, name string, a mcpArgs) (strin
 		return c.mcpListAgents(ctx)
 	case "get_agent":
 		return pass(http.MethodGet, acp("/agents").name("agent", a.Agent), nil)
+	case "get_routing":
+		return pass(http.MethodGet, acp("/routing"), nil)
 	case "start_run":
 		return c.mcpStartRun(ctx, a)
 	case "get_run":
 		return c.mcpGetRun(ctx, a.RunID)
+	case "get_run_events":
+		return pass(http.MethodGet, acp("/runs").name("run_id", a.RunID).add("/events"), nil)
 	case "reply_run":
 		if err := mcpCheckText("answer", a.Answer); err != nil {
 			return "", err
@@ -302,6 +347,9 @@ func (c *Client) callMCPTool(ctx context.Context, name string, a mcpArgs) (strin
 		action, _, _ := strings.Cut(name, "_")
 		return done(board().add("/"+action), nil)
 	default:
+		if out, handled, err := c.callMCPUITool(ctx, name, a); handled {
+			return out, err
+		}
 		return "", errors.New("unknown tool")
 	}
 }
@@ -328,6 +376,8 @@ func (c *Client) mcpListAgents(ctx context.Context) (string, error) {
 	return mcpJSON(list.Agents)
 }
 
+const mcpDefaultContentType = "text/plain"
+
 func (c *Client) mcpStartRun(ctx context.Context, a mcpArgs) (string, error) {
 	if err := mcpCheckText("task", a.Task); err != nil {
 		return "", err
@@ -335,9 +385,13 @@ func (c *Client) mcpStartRun(ctx context.Context, a mcpArgs) (string, error) {
 	if a.SessionID != "" && !mcpName.MatchString(a.SessionID) {
 		return "", errors.New("invalid session_id")
 	}
+	ct := strings.TrimSpace(a.ContentType)
+	if ct == "" {
+		ct = mcpDefaultContentType
+	}
 	data, err := c.mcpSend(ctx, http.MethodPost, newMCPURL(c.ACP, "/agents").name("agent", a.Agent).add("/run"),
 		ACPRunRequest{
-			Input:     []ACPMessage{{Role: "user", Parts: []ACPMessagePart{{ContentType: "text/plain", Content: a.Task}}}},
+			Input:     []ACPMessage{{Role: "user", Parts: []ACPMessagePart{{ContentType: ct, Content: a.Task}}}},
 			SessionID: a.SessionID,
 		})
 	return string(data), err

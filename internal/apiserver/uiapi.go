@@ -353,6 +353,24 @@ func (s *UIServer) requireAuth(next http.Handler) http.Handler {
 				next.ServeHTTP(w, r.WithContext(ctx))
 				return
 			}
+			// Allow CLI/MCP callers (e.g. aoctl schedule, aoctl mcp serve --ui-endpoint)
+			// to authenticate with a tenant/federated Bearer token without bypassing
+			// tenant isolation.
+			if token := extractBearer(r); token != "" {
+				if s.externalAuth != nil {
+					if identity, err := s.externalAuth.ValidateToken(r.Context(), token); err == nil && identity != nil {
+						ctx := context.WithValue(r.Context(), tenantIdentityKey, identity)
+						if !requireViewer(w, r.WithContext(ctx)) {
+							return
+						}
+						next.ServeHTTP(w, r.WithContext(ctx))
+						return
+					}
+				}
+				slog.Warn("UI bearer auth rejected", "path", r.URL.Path)
+				writeUIAuthFailure(w, false, fmt.Errorf("invalid or expired token"))
+				return
+			}
 			writeUIAuthFailure(w, false, fmt.Errorf("authentication required; sign in at /oauth/login"))
 			return
 		}
