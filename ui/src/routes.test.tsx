@@ -41,6 +41,8 @@ vi.mock('./components/NotificationsSettings', () => ({ NotificationsSettings: ()
 vi.mock('./components/EventSources', () => ({ EventSources: () => <div>view:event-sources</div> }))
 vi.mock('./components/SecretsView', () => ({ SecretsView: () => <div>view:secrets</div> }))
 vi.mock('./components/OnboardingWizard', () => ({ OnboardingWizard: () => <div>view:quickstart</div> }))
+vi.mock('./components/InvitesView', () => ({ InvitesView: () => <div>view:invites</div> }))
+vi.mock('./components/InviteAcceptView', () => ({ InviteAcceptView: () => <div>view:invite-accept</div> }))
 vi.mock('./components/ConfigDetailView', () => ({ ConfigDetailView: (p: { selection: { kind: string; name: string } }) => <div>view:config {p.selection.kind} {p.selection.name}</div> }))
 vi.mock('./components/ResourceList', () => ({
   ResourceList: (p: { tab: string; selection: { name: string } | null }) => <div>list:{p.tab} selected:{p.selection?.name ?? 'none'}</div>,
@@ -111,6 +113,8 @@ describe('deep links', () => {
     ['/settings/event-sources', 'view:event-sources'],
     ['/settings/secrets', 'view:secrets'],
     ['/build/quickstart', 'view:quickstart'],
+    ['/settings/invites', 'view:invites'],
+    ['/invite/tok123', 'view:invite-accept'],
   ])('%s renders %s', async (url, text) => {
     renderAt(url)
     expect(await screen.findByText(text)).toBeInTheDocument()

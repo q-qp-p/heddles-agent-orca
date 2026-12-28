@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
 import { getSystemStatus, listApprovals } from '../api/sse'
+import { listMyTenants, switchTenant, type AccessibleTenant } from '../api/invites'
 import { ds, toggleTheme, getPreferredTheme, type Theme } from '../lib/designSystem'
 import { ICON, Icon } from '../lib/icons'
 import { Sidebar, type SidebarGroup, type SidebarItem } from '../lib/layout'
@@ -142,6 +143,59 @@ function WorkspaceSwitcher({ fullWidth = false }: { fullWidth?: boolean }) {
       >
         <option value="">All workspaces</option>
         {namespace && <option value={namespace}>{namespace}</option>}
+      </select>
+    </label>
+  )
+}
+
+/** Tenant switcher shown in the top bar when the signed-in user belongs to more than one tenant. */
+function TenantSwitcher() {
+  const [current, setCurrent] = useState('')
+  const [tenants, setTenants] = useState<AccessibleTenant[]>([])
+  const [switching, setSwitching] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    listMyTenants()
+      .then((res) => {
+        if (live) {
+          setCurrent(res.current)
+          setTenants(res.tenants)
+        }
+      })
+      .catch(() => {})
+    return () => { live = false }
+  }, [])
+
+  if (tenants.length <= 1) return null
+
+  async function onChange(nextTenant: string) {
+    if (!nextTenant || nextTenant === current) return
+    setSwitching(true)
+    try {
+      await switchTenant(nextTenant)
+      window.location.reload()
+    } catch {
+      setSwitching(false)
+    }
+  }
+
+  return (
+    <label style={s.switcher}>
+      <span style={s.srOnly}>Tenant</span>
+      <select
+        aria-label="Tenant"
+        value={current}
+        disabled={switching}
+        onChange={(e) => void onChange(e.target.value)}
+        style={s.select}
+        title="Switch active tenant"
+      >
+        {tenants.map((t) => (
+          <option key={t.name} value={t.name}>
+            {t.name} ({t.role})
+          </option>
+        ))}
       </select>
     </label>
   )
@@ -344,6 +398,7 @@ export function AppShell() {
           <img src={logoUrl} alt="agent-orca logo" style={isPhone ? s.logoImgPhone : s.logoImg} />
         </Link>
         <div style={s.topbarRight}>
+          <TenantSwitcher />
           {!isPhone && <WorkspaceSwitcher />}
           <button
             type="button"

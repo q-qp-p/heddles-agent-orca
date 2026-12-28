@@ -372,3 +372,53 @@ func audClaim(claims map[string]any) string {
 	}
 	return ""
 }
+
+type cliOIDCProvider struct {
+	Tenant    string `json:"tenant"`
+	IssuerURL string `json:"issuerURL"`
+	ClientID  string `json:"clientID"`
+}
+
+// discoverCLIOIDCConfig fetches non-secret OIDC issuer/clientID metadata from
+// the UI API's public GET /api/auth/cli-config endpoint so `aoctl login --browser`
+// works without requiring --issuer-url and --client-id flags.
+func discoverCLIOIDCConfig(
+	ctx context.Context,
+	httpClient *http.Client,
+	uiBase, tenant string,
+) ([]cliOIDCProvider, error) {
+	base := strings.TrimRight(strings.TrimSpace(uiBase), "/")
+	if base == "" {
+		return nil, errors.New("no UI endpoint configured for OIDC discovery")
+	}
+	endpoint := base + "/api/auth/cli-config"
+	if strings.TrimSpace(tenant) != "" {
+		endpoint += "?tenant=" + url.QueryEscape(strings.TrimSpace(tenant))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: oidcHTTPTimeout}
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("cli-config returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var out struct {
+		Providers []cliOIDCProvider `json:"providers"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("parsing cli-config response: %w", err)
+	}
+	return out.Providers, nil
+}

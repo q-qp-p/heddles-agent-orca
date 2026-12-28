@@ -53,6 +53,8 @@ import { FleetView } from './components/FleetView'
 import { SchedulesView } from './components/SchedulesView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecretsView } from './components/SecretsView'
+import { InvitesView } from './components/InvitesView'
+import { InviteAcceptView } from './components/InviteAcceptView'
 import { RoutingInsightsView } from './components/RoutingInsightsView'
 import { AgentBuilder } from './components/AgentBuilder'
 import { BuildHome } from './components/BuildHome'
@@ -450,6 +452,7 @@ function SettingsLayout() {
           { to: ROUTES.notifications, label: 'Notifications' },
           { to: ROUTES.eventSources, label: 'Event sources' },
           { to: ROUTES.secrets, label: 'Secrets' },
+          { to: ROUTES.invites, label: 'Invites' },
         ]}
       />
       <Outlet />
@@ -561,11 +564,14 @@ export function AppRoutes() {
           <Route path="notifications" element={<NotificationsSettings />} />
           <Route path="event-sources" element={<EventSources />} />
           <Route path="secrets" element={<SecretsView />} />
+          <Route path="invites" element={<InvitesView />} />
           <Route path="knowledge" element={<SettingsSection title="Knowledge" backTo={ROUTES.knowledge} tabs={[{ tab: 'knowledgebases' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.knowledgebase}>Knowledge is the documents an agent can look things up in. Pick one to see how much is indexed.</SettingsIndex>} />
             <Route path=":ns/:name" element={<ConfigDetailRoute />} />
           </Route>
         </Route>
+
+        <Route path="invite/:token" element={<InviteAcceptView />} />
 
         <Route path="*" element={<Navigate to={ROUTES.home} replace />} />
       </Route>

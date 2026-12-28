@@ -226,10 +226,16 @@ func (a *ExternalAuth) withRoles(id *TenantIdentity, tc *agentorcav1alpha1.Tenan
 		return id
 	}
 	var spec *agentorcav1alpha1.TenantRoles
+	var members []agentorcav1alpha1.TenantMember
 	if tc != nil {
 		spec = tc.Spec.Roles
+		members = tc.Spec.Members
 	}
-	id.Roles = tenancy.RolesFor(spec, id.Groups)
+	roles := tenancy.RolesFor(spec, id.Groups)
+	if r, ok := tenancy.MemberRoleFor(members, id.UserID); ok {
+		roles = tenancy.MergeRoles(roles, r.Expand())
+	}
+	id.Roles = roles
 	return id
 }
 
@@ -315,7 +321,7 @@ func (a *ExternalAuth) RefreshTenants(ctx context.Context) error {
 			}
 		case authModeFederated:
 			if tc.Spec.Federated != nil {
-				cache["federated:"+tc.Spec.Federated.IssuerURL+":"+tc.Spec.Federated.MatchValue] = tc
+				cache["federated:"+tc.Namespace+"/"+tc.Name] = tc
 			}
 		}
 	}
@@ -804,6 +810,11 @@ func (a *ExternalAuth) validateFederatedToken(ctx context.Context, tokenString s
 func (a *ExternalAuth) findFederatedTenant(issuer string, claims map[string]any) *agentorcav1alpha1.TenantConfig {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	var claimMatch *agentorcav1alpha1.TenantConfig
+	var memberMatch *agentorcav1alpha1.TenantConfig
+	var issuerOnly *agentorcav1alpha1.TenantConfig
+	email, _ := claims["email"].(string)
+	sub, _ := claims["sub"].(string)
 	for key, tc := range a.tenantCache {
 		if !strings.HasPrefix(key, "federated:") {
 			continue
@@ -812,14 +823,32 @@ func (a *ExternalAuth) findFederatedTenant(issuer string, claims map[string]any)
 		if fed == nil || fed.IssuerURL != issuer {
 			continue
 		}
-		if fed.MatchClaim == "" {
-			return tc
+		if fed.MatchClaim != "" {
+			if claimValue, _ := claims[fed.MatchClaim].(string); claimValue == fed.MatchValue && claimMatch == nil {
+				claimMatch = tc
+			}
 		}
-		if claimValue, _ := claims[fed.MatchClaim].(string); claimValue == fed.MatchValue {
-			return tc
+		if len(tc.Spec.Members) > 0 && memberMatch == nil {
+			userClaim := fed.ClaimMappings.UserID
+			var mapped string
+			if userClaim != "" {
+				mapped, _ = claims[userClaim].(string)
+			}
+			if _, ok := tenancy.MemberRoleFor(tc.Spec.Members, mapped, email, sub); ok {
+				memberMatch = tc
+			}
+		}
+		if fed.MatchClaim == "" && len(tc.Spec.Members) == 0 && issuerOnly == nil {
+			issuerOnly = tc
 		}
 	}
-	return nil
+	if claimMatch != nil {
+		return claimMatch
+	}
+	if memberMatch != nil {
+		return memberMatch
+	}
+	return issuerOnly
 }
 
 // ResolveFederatedTenant resolves the federated tenant for an already-verified OIDC

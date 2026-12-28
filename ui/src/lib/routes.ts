@@ -34,6 +34,7 @@ export const ROUTES = {
   eventSources: '/settings/event-sources',
   secrets: '/settings/secrets',
   quickstart: '/build/quickstart',
+  invites: '/settings/invites',
 } as const
 
 /** An evaluation dataset. */

@@ -382,6 +382,41 @@ spec:
                 - clientID
                 - clientSecretRef
                 type: object
+              members:
+                description: |-
+                  Members binds individual authenticated users (by email or OIDC sub)
+                  directly to a role inside this tenant, enabling invite-based onboarding
+                  without requiring IdP group or user-attribute edits.
+                items:
+                  description: |-
+                    TenantMember binds an individual authenticated user (by email or OIDC sub)
+                    directly to a role inside a tenant.
+                  properties:
+                    addedAt:
+                      description: AddedAt is the RFC3339 timestamp when the member
+                        was added.
+                      type: string
+                    addedBy:
+                      description: AddedBy records who invited or added this member.
+                      type: string
+                    role:
+                      description: Role is the tenant role granted to this member.
+                      enum:
+                      - admin
+                      - builder
+                      - runner
+                      - viewer
+                      type: string
+                    subject:
+                      description: Subject is the user's OIDC email or sub (emails
+                        are matched case-insensitively).
+                      minLength: 1
+                      type: string
+                  required:
+                  - role
+                  - subject
+                  type: object
+                type: array
               notifications:
                 description: |-
                   Notifications are the places the tenant's schedules, approvals and

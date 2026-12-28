@@ -310,6 +310,7 @@ func (s *UIServer) Handler() http.Handler {
 	s.registerWidgetKeyRoutes(mux)
 	s.registerBoardRoutes(mux)
 	s.registerSecretRoutes(mux)
+	s.registerInviteRoutes(mux)
 	if s.oidcLogin != nil {
 		s.oidcLogin.Register(mux)
 	}
@@ -331,17 +332,20 @@ func (s *UIServer) requireAuth(next http.Handler) http.Handler {
 		return next
 	}
 	uiPublicPaths := map[string]bool{
-		"/healthz":           true,
-		"/readyz":            true,
-		"/version":           true,
-		"/api/system/status": true,
-		"/oauth/login":       true,
-		"/oauth/callback":    true,
-		"/oauth/logout":      true,
+		"/healthz":             true,
+		"/readyz":              true,
+		"/version":             true,
+		"/api/system/status":   true,
+		"/api/auth/cli-config": true,
+		"/oauth/login":         true,
+		"/oauth/callback":      true,
+		"/oauth/logout":        true,
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Webhooks carry no session: /hooks/{id} authenticates by signature.
-		if uiPublicPaths[r.URL.Path] || isPublicEndpoint(r.URL.Path) {
+		// Invite preview/accept endpoints resolve the caller's session directly
+		// without requiring RoleViewer so newly signed-in users can claim invites.
+		if uiPublicPaths[r.URL.Path] || isPublicEndpoint(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/api/invites/") {
 			next.ServeHTTP(w, r)
 			return
 		}

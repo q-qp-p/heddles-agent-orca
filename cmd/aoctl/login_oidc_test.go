@@ -859,3 +859,38 @@ func TestTokenNearExpiry(t *testing.T) {
 		t.Fatal("expected token with expired exp claim to be near expiry")
 	}
 }
+
+func TestDiscoverCLIOIDCConfig(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/auth/cli-config" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Query().Get("tenant") == "team-b" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"providers": []map[string]string{{
+					"tenant":    "team-b",
+					"issuerURL": "https://idp.example.com/realms/b",
+					"clientID":  "aoctl-b",
+				}},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"providers": []map[string]string{{
+				"tenant":    "team-a",
+				"issuerURL": "https://idp.example.com/realms/a",
+				"clientID":  "aoctl-a",
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	providers, err := discoverCLIOIDCConfig(context.Background(), srv.Client(), srv.URL, "team-b")
+	if err != nil {
+		t.Fatalf("discoverCLIOIDCConfig failed: %v", err)
+	}
+	if len(providers) != 1 || providers[0].Tenant != "team-b" || providers[0].ClientID != "aoctl-b" {
+		t.Fatalf("unexpected providers: %+v", providers)
+	}
+}

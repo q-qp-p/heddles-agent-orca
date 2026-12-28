@@ -58,6 +58,7 @@ type loginState struct {
 	CodeVerifier string `json:"v"`
 	State        string `json:"s"`
 	ExpiresAt    int64  `json:"e"` // unix seconds
+	Next         string `json:"x,omitempty"`
 }
 
 // loginSealer seals a pending login into an opaque cookie value with AES-256-GCM,

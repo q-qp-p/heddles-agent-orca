@@ -125,6 +125,45 @@ func (h *OIDCLoginHandler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/oauth/login", h.handleLogin)
 	mux.HandleFunc("/oauth/callback", h.handleCallback)
 	mux.HandleFunc("/oauth/logout", h.handleLogout)
+	mux.HandleFunc("/api/auth/cli-config", h.handleCLIConfig)
+}
+
+type cliOIDCProvider struct {
+	Tenant    string `json:"tenant"`
+	IssuerURL string `json:"issuerURL"`
+	ClientID  string `json:"clientID"`
+}
+
+// handleCLIConfig returns non-secret OIDC discovery info (issuerURL and
+// clientID) for federated login-capable tenants so `aoctl login --browser`
+// can auto-discover OIDC settings without requiring manual flags.
+func (h *OIDCLoginHandler) handleCLIConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if h.auth == nil {
+		jsonError(w, "oidc login not configured", http.StatusServiceUnavailable)
+		return
+	}
+	wantTenant := strings.TrimSpace(r.URL.Query().Get("tenant"))
+	tenants := h.auth.FederatedLoginTenants()
+	sort.Slice(tenants, func(i, j int) bool { return tenants[i].Name < tenants[j].Name })
+	providers := make([]cliOIDCProvider, 0, len(tenants))
+	for _, tc := range tenants {
+		if wantTenant != "" && tc.Name != wantTenant {
+			continue
+		}
+		if tc.Spec.Federated == nil {
+			continue
+		}
+		providers = append(providers, cliOIDCProvider{
+			Tenant:    tc.Name,
+			IssuerURL: tc.Spec.Federated.IssuerURL,
+			ClientID:  tc.Spec.Federated.ClientID,
+		})
+	}
+	jsonResponse(w, map[string]any{"providers": providers})
 }
 
 // providerFor returns the OIDC provider for a tenant, using the injected factory
@@ -161,7 +200,13 @@ func (h *OIDCLoginHandler) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	state, nonce := randomState(), randomState()
 	authURL, codeVerifier := provider.AuthCodeURL(state, nonce)
-	pending := loginState{Tenant: tenant, Nonce: nonce, CodeVerifier: codeVerifier, State: state}
+	pending := loginState{
+		Tenant:       tenant,
+		Nonce:        nonce,
+		CodeVerifier: codeVerifier,
+		State:        state,
+		Next:         safeInviteNext(r.URL.Query().Get("next")),
+	}
 	if h.sealer != nil {
 		sealed, err := h.sealer.seal(pending)
 		if err != nil {
@@ -205,13 +250,18 @@ func (h *OIDCLoginHandler) renderPicker(w http.ResponseWriter, r *http.Request) 
 
 	logos := h.resolveLogos(r.Context(), tenants)
 
+	nextPath := safeInviteNext(r.URL.Query().Get("next"))
 	rows := make([]pickerTenant, 0, len(tenants))
 	for _, tc := range tenants {
+		loginURL := "/oauth/login?tenant=" + url.QueryEscape(tc.Name)
+		if nextPath != "" {
+			loginURL += "&next=" + url.QueryEscape(nextPath)
+		}
 		rows = append(rows, pickerTenant{
 			Name:     tc.Name,
 			Issuer:   tc.Spec.Federated.IssuerURL,
 			LogoURL:  logos[tc.Name],
-			LoginURL: "/oauth/login?tenant=" + url.QueryEscape(tc.Name),
+			LoginURL: loginURL,
 		})
 	}
 
@@ -604,7 +654,19 @@ func (h *OIDCLoginHandler) handleCallback(w http.ResponseWriter, r *http.Request
 		MaxAge: int(jwtDefaultExpiry.Seconds()), HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, Secure: h.cookieSecure,
 	})
-	http.Redirect(w, r, h.redirectURI, http.StatusFound)
+	redirectTo := h.redirectURI
+	if next := safeInviteNext(st.Next); next != "" {
+		redirectTo = next
+	}
+	http.Redirect(w, r, redirectTo, http.StatusFound)
+}
+
+// safeInviteNext allows only relative /invite/<token> return paths (preventing open redirects).
+func safeInviteNext(raw string) string {
+	if !strings.HasPrefix(raw, "/invite/") || strings.Contains(raw, "//") || strings.ContainsAny(raw, "\\\r\n") {
+		return ""
+	}
+	return raw
 }
 
 // takePendingLogin returns the pending login for state: from the sealed cookie

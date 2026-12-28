@@ -950,6 +950,8 @@ type settings struct {
 	issuerURL    string
 	redirectURI  string
 	noBrowser    bool
+	browser      bool
+	loginTenant  string
 	jsonOut      bool                      // --json / AOCTL_OUTPUT_FORMAT: emit JSON instead of human tables
 	stdin        *bufio.Reader             // interactive stdin (shared reader)
 	isTerminal   func() bool               // true when stdin is a TTY (default: real check)
@@ -975,6 +977,8 @@ func (s *settings) runLogin() error {
 	method := s.authMethod
 	if method == "" {
 		switch {
+		case s.browser:
+			method = loginMethodOIDC
 		case s.issuerURL != "":
 			method = loginMethodOIDC
 		case s.clientID != "" && s.secret != "":
@@ -1042,11 +1046,53 @@ func (s *settings) loginOAuth() error {
 // loginOIDCInteractive drives the interactive OIDC authorization-code flow,
 // prompting for any missing parameters, then runs the browser + loopback
 // callback exchange.
+func (s *settings) tryAutoDiscoverOIDC(interactive bool) bool {
+	if s.issuerURL != "" && s.clientID != "" {
+		return false
+	}
+	discoveryBase := s.ui
+	if discoveryBase == "" && s.endpoint != "" && s.endpoint != defaultEndpoint {
+		discoveryBase = s.endpoint
+	}
+	if discoveryBase == "" {
+		return false
+	}
+	dCtx, dCancel := context.WithTimeout(context.Background(), oidcHTTPTimeout)
+	providers, err := discoverCLIOIDCConfig(dCtx, nil, discoveryBase, s.loginTenant)
+	dCancel()
+	if err != nil || len(providers) == 0 {
+		return false
+	}
+	chosen := providers[0]
+	if len(providers) > 1 && interactive {
+		opts := make([]promptOption, 0, len(providers))
+		for _, p := range providers {
+			opts = append(opts, promptOption{Value: p.Tenant, Label: fmt.Sprintf("%s (%s)", p.Tenant, p.IssuerURL)})
+		}
+		if picked, perr := promptSelection(s.out, s.stdin, "Select tenant to sign in:", opts); perr == nil {
+			for _, p := range providers {
+				if p.Tenant == picked {
+					chosen = p
+					break
+				}
+			}
+		}
+	}
+	if s.issuerURL == "" {
+		s.issuerURL = chosen.IssuerURL
+	}
+	if s.clientID == "" {
+		s.clientID = chosen.ClientID
+	}
+	return true
+}
+
 func (s *settings) loginOIDCInteractive() error {
 	interactive := s.isTerminal == nil || s.isTerminal()
+	autoDiscovered := s.tryAutoDiscoverOIDC(interactive)
 	if s.issuerURL == "" {
 		if !interactive {
-			return errors.New("--issuer-url is required for --auth-method=oidc (or run interactively in a terminal)")
+			return errors.New("--issuer-url is required for --auth-method=oidc (or pass --ui-endpoint for auto-discovery)")
 		}
 		v, err := promptLine(s.out, s.stdin, "OIDC issuer URL (e.g. https://accounts.google.com): ")
 		if err != nil {
@@ -1061,8 +1107,9 @@ func (s *settings) loginOIDCInteractive() error {
 		}
 		s.clientID = v
 	}
-	// Client secret is optional for public (PKCE-only) clients.
-	if s.secret == "" && interactive {
+	// Client secret is optional for public (PKCE-only) clients. Skip prompting
+	// when --browser or auto-discovery is used so human users get a 1-step PKCE flow.
+	if s.secret == "" && interactive && !s.browser && !autoDiscovered {
 		v, err := promptSecret(s.out, s.stdin, "OIDC client secret (blank=public): ", s.isTerminal, s.readPassword)
 		if err != nil {
 			return err
@@ -1458,6 +1505,9 @@ selection menu — the CLI analogue of the UI's /oauth/login tenant picker.
 	login.Flags().StringVar(&s.issuerURL, "issuer-url", "", "OIDC issuer URL (required for --auth-method=oidc)")
 	login.Flags().StringVar(&s.redirectURI, "redirect-uri", defaultOIDCRedirectURI, "OIDC loopback callback URL the CLI listens on") //nolint:lll
 	login.Flags().BoolVar(&s.noBrowser, "no-browser", false, "print the authorization URL instead of opening a browser")
+	login.Flags().BoolVar(&s.browser, "browser", false, "sign in via browser OIDC PKCE (shorthand for --auth-method=oidc; auto-discovers issuer/client-id from --ui-endpoint)") //nolint:lll
+	login.Flags().StringVar(&s.ui, "ui-endpoint", "", "UI API base URL used for OIDC auto-discovery (default: $AOCTL_UI_ENDPOINT)")                                             //nolint:lll
+	login.Flags().StringVar(&s.loginTenant, "tenant", "", "tenant name to select during OIDC auto-discovery")
 
 	// tasks
 	tasks := &cobra.Command{Use: "tasks", Short: "Manage agent tasks"}
@@ -1669,7 +1719,7 @@ Examples:
 	agentRun.Flags().StringVar(&s.contentType, "content-type", "text/plain", "MIME type of the input (e.g. text/plain, application/json)") //nolint:lll
 	agents.AddCommand(agentRun)
 
-	root.AddCommand(login, tasks, agents, validateCmd, newScheduleCommand(s), newSecretsCommand(s))
+	root.AddCommand(login, tasks, agents, validateCmd, newScheduleCommand(s), newSecretsCommand(s), newTenantCommand(s))
 
 	// admin — tenant lifecycle management (requires a K8s SA token, not OAuth2).
 	admin := &cobra.Command{

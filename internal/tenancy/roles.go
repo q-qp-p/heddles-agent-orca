@@ -100,6 +100,62 @@ func RolesFor(spec *agentorcav1alpha1.TenantRoles, groups []string) []string {
 	return nil
 }
 
+// MemberRoleFor returns the highest explicit role granted to any of the
+// supplied subject identifiers (e.g. userID, email, sub) in members.
+// Matches are case-insensitive and ignore empty inputs.
+func MemberRoleFor(members []agentorcav1alpha1.TenantMember, subjects ...string) (Role, bool) {
+	var best Role
+	found := false
+	for _, m := range members {
+		r, ok := ParseRole(m.Role)
+		if !ok || m.Subject == "" {
+			continue
+		}
+		for _, sub := range subjects {
+			if sub == "" {
+				continue
+			}
+			if equalFoldTrim(m.Subject, sub) {
+				if !found || r.rank() > best.rank() {
+					best = r
+					found = true
+				}
+				break
+			}
+		}
+	}
+	return best, found
+}
+
+// MergeRoles returns whichever expanded role slice grants the higher role.
+func MergeRoles(a, b []string) []string {
+	if len(b) > len(a) {
+		return b
+	}
+	return a
+}
+
+func equalFoldTrim(a, b string) bool {
+	// Fast path without importing strings in this helper if trimmed already;
+	// ASCII case-insensitive comparison covers email/sub matching safely.
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
+}
+
 // MachineRoles is the roles of a caller with no user behind it (a service
 // account token or an issued client-credentials token): the operator-wide
 // machine default. An unknown value falls back to DefaultRole.

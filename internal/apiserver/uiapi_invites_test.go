@@ -1,0 +1,324 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package apiserver
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8sfake "k8s.io/client-go/kubernetes/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
+	"github.com/heddles/agent-orca/internal/tenancy"
+)
+
+func newTestInviteServer(t *testing.T, objs ...runtime.Object) (*UIServer, *k8sfake.Clientset) {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := agentorcav1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add to scheme: %v", err)
+	}
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add core to scheme: %v", err)
+	}
+	crdClient := fake.NewClientBuilder().WithScheme(scheme).WithRuntimeObjects(objs...).Build()
+	k8s := k8sfake.NewClientset()
+	s := NewUIServer(k8s, crdClient, false, nil, false, nil, nil, nil)
+	return s, k8s
+}
+
+func TestInviteJoinExistingTenantLifecycle(t *testing.T) {
+	tc := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "team-alpha", Namespace: "team-alpha"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"team-alpha"},
+			Federated: &agentorcav1alpha1.FederatedAuthConfig{
+				IssuerURL: "https://idp.example.com",
+				ClientID:  "agent-orca",
+			},
+		},
+	}
+	s, k8s := newTestInviteServer(t, tc)
+	handler := s.Handler()
+
+	adminID := &TenantIdentity{TenantName: "team-alpha", Namespace: "team-alpha", UserID: "admin@example.com", Roles: tenancy.RoleAdmin.Expand()}
+	viewerID := &TenantIdentity{TenantName: "team-alpha", Namespace: "team-alpha", UserID: "viewer@example.com", Roles: tenancy.RoleViewer.Expand()}
+	newUserID := &TenantIdentity{UserID: "friend@example.com"}
+
+	// Non-admin cannot create invite.
+	req := httptest.NewRequest(http.MethodPost, "/api/tenants/invites", bytes.NewBufferString(`{"tenant":"team-alpha","role":"builder"}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, viewerID))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for non-admin create, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Admin creates invite.
+	req = httptest.NewRequest(http.MethodPost, "/api/tenants/invites", bytes.NewBufferString(`{"tenant":"team-alpha","role":"builder","expiresIn":"2h","maxUses":1}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for admin create, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Invite inviteSummary `json:"invite"`
+		Token  string        `json:"token"`
+		URL    string        `json:"url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("decode create response: %v", err)
+	}
+	if created.Token == "" || created.Invite.ID == "" || created.URL != "/invite/"+created.Token {
+		t.Fatalf("unexpected create payload: %+v", created)
+	}
+
+	// Verify Secret does NOT store plaintext token.
+	sec, err := k8s.CoreV1().Secrets(defaultOperatorNS).Get(context.Background(), invitesSecretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("expected invites secret: %v", err)
+	}
+	if strings.Contains(string(sec.Data[created.Invite.ID]), created.Token) {
+		t.Fatalf("plaintext invite token must never be stored in Secret")
+	}
+
+	// Admin list returns metadata without tokenHash.
+	req = httptest.NewRequest(http.MethodGet, "/api/tenants/invites", nil)
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on list, got %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "tokenHash") || strings.Contains(rec.Body.String(), created.Token) {
+		t.Fatalf("list response leaked token or hash: %s", rec.Body.String())
+	}
+
+	// Preview invite works even before sign-in.
+	req = httptest.NewRequest(http.MethodGet, "/api/invites/"+created.Token, nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on preview, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var preview map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &preview); err != nil {
+		t.Fatalf("decode preview: %v", err)
+	}
+	if preview["valid"] != true || preview["tenant"] != "team-alpha" || preview["authenticated"] != false {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+
+	// Unauthenticated accept fails with 401.
+	req = httptest.NewRequest(http.MethodPost, "/api/invites/"+created.Token+"/accept", nil)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on unauthenticated accept, got %d", rec.Code)
+	}
+
+	// Authenticated user with no tenant role yet accepts invite.
+	req = httptest.NewRequest(http.MethodPost, "/api/invites/"+created.Token+"/accept", nil)
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, newUserID))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on accept, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Verify TenantConfig now has friend@example.com as builder.
+	updatedTC, err := s.findTenantConfigByName(context.Background(), "team-alpha")
+	if err != nil || updatedTC == nil {
+		t.Fatalf("refetch TenantConfig: %v", err)
+	}
+	role, ok := tenancy.MemberRoleFor(updatedTC.Spec.Members, "FRIEND@example.com")
+	if !ok || role != tenancy.RoleBuilder {
+		t.Fatalf("expected builder role for invited member, got %v (%v)", role, ok)
+	}
+
+	// Second accept fails with 410 Gone (maxUses=1 exhausted).
+	req = httptest.NewRequest(http.MethodPost, "/api/invites/"+created.Token+"/accept", nil)
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, newUserID))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusGone {
+		t.Fatalf("expected 410 on second accept, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestInviteProvisionPersonalTenantAndRevoke(t *testing.T) {
+	s, k8s := newTestInviteServer(t)
+	handler := s.Handler()
+	adminID := &TenantIdentity{UserID: "admin@example.com", Roles: tenancy.RoleAdmin.Expand()}
+	newUserID := &TenantIdentity{UserID: "alice.dev@example.com"}
+
+	// Create personal workspace invite.
+	req := httptest.NewRequest(http.MethodPost, "/api/tenants/invites", bytes.NewBufferString(`{"newTenant":true,"budgetPerDayUSD":"5.00"}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Invite inviteSummary `json:"invite"`
+		Token  string        `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+
+	// Accept provisions Namespace + ResourceQuota + TenantConfig.
+	req = httptest.NewRequest(http.MethodPost, "/api/invites/"+created.Token+"/accept", nil)
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, newUserID))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on personal accept, got %d: %s", rec.Code, rec.Body.String())
+	}
+	nsName := slugForUser("alice.dev@example.com")
+	if !strings.HasPrefix(nsName, "user-alice-dev-") || len(nsName) != len("user-alice-dev-")+6 {
+		t.Fatalf("expected hashed user slug, got %q", nsName)
+	}
+	if slugForUser("alice.dev@example.com") == slugForUser("alice.dev@other.org") {
+		t.Fatalf("different domains with same local-part must not collide")
+	}
+	if _, err := k8s.CoreV1().Namespaces().Get(context.Background(), nsName, metav1.GetOptions{}); err != nil {
+		t.Fatalf("expected namespace %s to be created: %v", nsName, err)
+	}
+	if _, err := k8s.CoreV1().ResourceQuotas(nsName).Get(context.Background(), "agent-orca-workspace-quota", metav1.GetOptions{}); err != nil {
+		t.Fatalf("expected ResourceQuota in %s: %v", nsName, err)
+	}
+	if _, err := k8s.CoreV1().LimitRanges(nsName).Get(context.Background(), "agent-orca-workspace-limits", metav1.GetOptions{}); err != nil {
+		t.Fatalf("expected LimitRange in %s: %v", nsName, err)
+	}
+	tc, err := s.findTenantConfigByName(context.Background(), nsName)
+	if err != nil || tc == nil {
+		t.Fatalf("expected TenantConfig %s: %v", nsName, err)
+	}
+	if tc.Spec.BudgetPerDayUSD != "5.00" || len(tc.Spec.Members) != 1 || tc.Spec.Members[0].Role != "admin" {
+		t.Fatalf("unexpected provisioned TenantConfig: %+v", tc.Spec)
+	}
+
+	// Create another invite and revoke it before use.
+	req = httptest.NewRequest(http.MethodPost, "/api/tenants/invites", bytes.NewBufferString(`{"newTenant":true}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	var inv2 struct {
+		Invite inviteSummary `json:"invite"`
+		Token  string        `json:"token"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &inv2)
+
+	req = httptest.NewRequest(http.MethodDelete, "/api/tenants/invites/"+inv2.Invite.ID, nil)
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on revoke, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/invites/"+inv2.Token+"/accept", nil)
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, newUserID))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusGone {
+		t.Fatalf("expected 410 on revoked invite, got %d", rec.Code)
+	}
+}
+
+func TestTenantListAndSwitch(t *testing.T) {
+	tc1 := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "homelab", Namespace: "agent-orca-system"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"agent-orca-system"},
+			Roles:             &agentorcav1alpha1.TenantRoles{Admin: []string{"admins"}},
+		},
+	}
+	tc2 := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "user-alice-123456", Namespace: "user-alice-123456"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"user-alice-123456"},
+			Members:           []agentorcav1alpha1.TenantMember{{Subject: "alice@example.com", Role: "admin"}},
+		},
+	}
+	tcOther := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "secret-tenant", Namespace: "secret-tenant"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"secret-tenant"},
+			Members:           []agentorcav1alpha1.TenantMember{{Subject: "bob@example.com", Role: "admin"}},
+		},
+	}
+	s, _ := newTestInviteServer(t, tc1, tc2, tcOther)
+	handler := s.Handler()
+	caller := &TenantIdentity{
+		TenantName: "homelab",
+		Namespace:  "agent-orca-system",
+		UserID:     "alice@example.com",
+		Groups:     []string{"admins"},
+		Roles:      tenancy.RoleAdmin.Expand(),
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/tenants/mine", nil)
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, caller))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/tenants/mine, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var mine struct {
+		Current string             `json:"current"`
+		Tenants []accessibleTenant `json:"tenants"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &mine); err != nil {
+		t.Fatalf("decode mine: %v", err)
+	}
+	if mine.Current != "homelab" || len(mine.Tenants) != 2 {
+		t.Fatalf("expected 2 accessible tenants, got %+v", mine)
+	}
+
+	// Switching to allowed tenant succeeds.
+	req = httptest.NewRequest(http.MethodPost, "/api/tenants/switch", bytes.NewBufferString(`{"tenant":"user-alice-123456"}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, caller))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 switching to personal tenant, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// Switching to unauthorized tenant returns 403.
+	req = httptest.NewRequest(http.MethodPost, "/api/tenants/switch", bytes.NewBufferString(`{"tenant":"secret-tenant"}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, caller))
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 switching to unauthorized tenant, got %d", rec.Code)
+	}
+}

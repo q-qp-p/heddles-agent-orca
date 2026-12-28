@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -513,4 +514,46 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestOIDCHandlerCLIConfig(t *testing.T) {
+	tc := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "acme", Namespace: "acme"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"acme"},
+			Federated: &agentorcav1alpha1.FederatedAuthConfig{
+				IssuerURL:   "https://idp.acme.example.com",
+				ClientID:    "agent-orca-cli",
+				RedirectURI: "https://orca.acme.example.com/oauth/callback",
+				ClientSecretRef: agentorcav1alpha1.SecretKeyRef{
+					Name: "idp-secret",
+					Key:  "client-secret",
+				},
+			},
+		},
+	}
+	auth := testAuth(t, testRSAKey(t), tc)
+	h := NewOIDCLoginHandler(auth)
+	mux := http.NewServeMux()
+	h.Register(mux)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/auth/cli-config", nil)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Providers []cliOIDCProvider `json:"providers"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body.Providers) != 1 || body.Providers[0].Tenant != "acme" || body.Providers[0].ClientID != "agent-orca-cli" {
+		t.Fatalf("unexpected providers: %+v", body.Providers)
+	}
+	if strings.Contains(rec.Body.String(), "idp-secret") {
+		t.Fatalf("cli-config must never leak secret references")
+	}
 }

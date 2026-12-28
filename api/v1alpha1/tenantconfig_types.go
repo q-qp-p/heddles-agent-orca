@@ -80,6 +80,12 @@ type TenantConfigSpec struct {
 	// +optional
 	Roles *TenantRoles `json:"roles,omitempty"`
 
+	// Members binds individual authenticated users (by email or OIDC sub)
+	// directly to a role inside this tenant, enabling invite-based onboarding
+	// without requiring IdP group or user-attribute edits.
+	// +optional
+	Members []TenantMember `json:"members,omitempty"`
+
 	// Notifications are the places the tenant's schedules, approvals and
 	// workflow completions can send a message to. Administrators own this field
 	// in Git / Kubernetes: it is not writable from the UI, which only lists the
@@ -113,6 +119,26 @@ type TenantConfigSpec struct {
 	// human steering cannot be disabled.
 	// +optional
 	Boards *TenantBoardsSpec `json:"boards,omitempty"`
+}
+
+// TenantMember binds an individual authenticated user (by email or OIDC sub)
+// directly to a role inside a tenant.
+type TenantMember struct {
+	// Subject is the user's OIDC email or sub (emails are matched case-insensitively).
+	// +kubebuilder:validation:MinLength=1
+	Subject string `json:"subject"`
+
+	// Role is the tenant role granted to this member.
+	// +kubebuilder:validation:Enum=admin;builder;runner;viewer
+	Role string `json:"role"`
+
+	// AddedBy records who invited or added this member.
+	// +optional
+	AddedBy string `json:"addedBy,omitempty"`
+
+	// AddedAt is the RFC3339 timestamp when the member was added.
+	// +optional
+	AddedAt string `json:"addedAt,omitempty"`
 }
 
 // TenantEgressPolicy controls outbound L7 egress allowlisting for a tenant.
