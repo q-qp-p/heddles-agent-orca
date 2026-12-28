@@ -90,7 +90,7 @@ expires, log in again and restart the MCP server.
 | Costs, fleet & audit | `get_costs`, `get_fleet`, `get_system_status`, `list_alerts`, `list_run_history`, `list_audit_events` |
 | Evaluations | `list_eval_datasets`, `list_eval_experiments`, `get_eval_experiment`, `start_eval_experiment`, `cancel_eval_experiment` |
 | Routing insights | `list_routing_events`, `list_routing_recommendations`, `act_routing_recommendation` |
-| Resources & builder | `list_resources`, `get_resource`, `create_resource`, `update_resource`, `delete_resource`, `get_builder_options`, `publish_agent` |
+| Resources & builder | `list_resources`, `get_resource`, `create_resource`, `update_resource`, `delete_resource`, `get_builder_options`, `list_secrets`, `publish_agent` |
 
 Read-only tools are annotated `readOnlyHint`; destructive tools (`cancel_run`,
 `close_board`, `delete_kb_document`, `cancel_eval_experiment`, `delete_resource`)

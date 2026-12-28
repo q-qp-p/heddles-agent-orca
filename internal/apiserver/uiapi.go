@@ -309,6 +309,7 @@ func (s *UIServer) Handler() http.Handler {
 	s.registerConnectionRoutes(mux)
 	s.registerWidgetKeyRoutes(mux)
 	s.registerBoardRoutes(mux)
+	s.registerSecretRoutes(mux)
 	if s.oidcLogin != nil {
 		s.oidcLogin.Register(mux)
 	}

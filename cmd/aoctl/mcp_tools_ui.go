@@ -155,6 +155,9 @@ func mcpUITools() []mcpTool {
 		newMCPTool("get_builder_options",
 			"List available models, tools, MCP servers, knowledge bases, and guardrails for building agents.",
 			mcpRead, nil, mcpProps{"namespace": str}),
+		newMCPTool("list_secrets",
+			"List UI-managed tenant secret names, keys, and references (metadata only, never values).",
+			mcpRead, nil, mcpProps{"namespace": str}),
 		newMCPTool("publish_agent", "Publish an agent (or unpublish when unpublish=true).", mcpWrite,
 			nsName, mcpProps{"unpublish": boolean}),
 	}
@@ -403,6 +406,9 @@ func (h *mcpUIHelper) callResources(ctx context.Context, name string, a mcpArgs)
 	case "get_builder_options":
 		h.set("namespace", a.Namespace)
 		return h.pass(ctx, http.MethodGet, h.ui("/api/builder/options").query(h.query), nil)
+	case "list_secrets":
+		h.set("namespace", a.Namespace)
+		return h.pass(ctx, http.MethodGet, h.ui("/api/secrets").query(h.query), nil)
 	case "publish_agent":
 		method := http.MethodPost
 		if a.Unpublish {

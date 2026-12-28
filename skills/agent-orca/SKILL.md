@@ -18,11 +18,11 @@ evaluations, and collaborative Agent Boards on Kubernetes. Its MCP server
 - **21 core tools** (always available via ACP + External Task API): agents,
   routing check, runs, run events, clarifications, sessions, tasks/spend,
   model-routing feedback, workflow execution, and Agent Boards.
-- **35 UI API tools** (automatically enabled when `--ui-endpoint` or
+- **36 UI API tools** (automatically enabled when `--ui-endpoint` or
   `AOCTL_UI_ENDPOINT` is configured): human approvals, workflow discovery & step
   retry, schedules, KnowledgeBase documents, costs, fleet/health/alerts, run
-  history, audit log, evaluations, routing insights, builder options, agent
-  publishing, and full CRD CRUD.
+  history, audit log, evaluations, routing insights, builder options, managed
+  secret metadata (`list_secrets`), agent publishing, and full CRD CRUD.
 
 For complete parameter schemas and limits, read [references/tools.md](./references/tools.md).
 If tools are missing or return auth/endpoint errors, see [references/setup.md](./references/setup.md).

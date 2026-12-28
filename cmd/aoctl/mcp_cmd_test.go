@@ -187,6 +187,7 @@ func TestMCPUIToolsCallTheirRoutes(t *testing.T) {
 		{"delete_resource", mcpArgs{Kind: "agents", Namespace: "eng", Name: "coder"},
 			"DELETE /ui/api/resources/agents/eng/coder"},
 		{"get_builder_options", mcpArgs{Namespace: "eng"}, "GET /ui/api/builder/options?namespace=eng"},
+		{"list_secrets", mcpArgs{Namespace: "eng"}, "GET /ui/api/secrets?namespace=eng"},
 		{"publish_agent", mcpArgs{Namespace: "eng", Name: "coder"}, "POST /ui/api/agents/eng/coder/publish"},
 	}
 	if len(cases) != len(mcpUITools()) {

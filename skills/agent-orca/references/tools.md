@@ -133,5 +133,6 @@ Valid `kind` enum: `agents`, `tools`, `mcpservers`, `modelproviders`, `knowledge
 | `create_resource` | `write` | `kind`, `manifest` | — | Creates a UI-owned CRD (`agentorca.io/owner: ui`). |
 | `update_resource` | `write` | `kind`, `namespace`, `name`, `manifest` | — | Server-side applies a UI-owned CRD (`manifest` must include `metadata.resourceVersion`). |
 | `delete_resource` | `destructive` | `kind`, `namespace`, `name` | — | Deletes a UI-owned CRD. |
-| `get_builder_options` | `readOnly` | — | `namespace` | Lists available models, tools, MCP servers, KBs, and guardrails for building agents. |
+| `get_builder_options` | `readOnly` | — | `namespace` | Lists available models, tools, MCP servers, KBs, guardrails, and managed secret names/keys for building agents. |
+| `list_secrets` | `readOnly` | — | `namespace` | Lists UI-managed tenant secret names, keys, and `referencedBy` metadata (never returns values; users set keys in Web UI **Settings → Secrets** or `aoctl secrets set`). |
 | `publish_agent` | `write` | `namespace`, `name` | `unpublish` | Publishes an agent (`POST`), or unpublishes when `unpublish: true` (`DELETE`). |

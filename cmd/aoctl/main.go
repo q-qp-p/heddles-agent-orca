@@ -1669,7 +1669,7 @@ Examples:
 	agentRun.Flags().StringVar(&s.contentType, "content-type", "text/plain", "MIME type of the input (e.g. text/plain, application/json)") //nolint:lll
 	agents.AddCommand(agentRun)
 
-	root.AddCommand(login, tasks, agents, validateCmd, newScheduleCommand(s))
+	root.AddCommand(login, tasks, agents, validateCmd, newScheduleCommand(s), newSecretsCommand(s))
 
 	// admin — tenant lifecycle management (requires a K8s SA token, not OAuth2).
 	admin := &cobra.Command{

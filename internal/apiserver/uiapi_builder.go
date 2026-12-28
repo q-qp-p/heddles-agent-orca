@@ -44,6 +44,7 @@ type builderOptions struct {
 	MCPServers        []builderOption `json:"mcpServers"`
 	KnowledgeBases    []builderOption `json:"knowledgeBases"`
 	GuardrailPolicies []builderOption `json:"guardrailPolicies"`
+	Secrets           []secretOption  `json:"secrets,omitempty"`
 	// Draft says whether "Draft from a description" can be offered.
 	Draft draftAvailability `json:"draft"`
 }
@@ -122,6 +123,15 @@ func (s *UIServer) builderOptionsFor(ctx context.Context, ns string) (builderOpt
 			}
 			return a.Name < b.Name
 		})
+	}
+	if secrets, err := s.listManagedSecrets(ctx, ns); err == nil {
+		for i := range secrets {
+			out.Secrets = append(out.Secrets, secretOption{
+				Name:      secrets[i].Name,
+				Namespace: secrets[i].Namespace,
+				Keys:      secretKeyNames(secrets[i].Data),
+			})
+		}
 	}
 	return out, nil
 }

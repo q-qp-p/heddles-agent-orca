@@ -52,6 +52,7 @@ import { BoardsView } from './components/BoardsView'
 import { FleetView } from './components/FleetView'
 import { SchedulesView } from './components/SchedulesView'
 import { ConnectionsView } from './components/ConnectionsView'
+import { SecretsView } from './components/SecretsView'
 import { RoutingInsightsView } from './components/RoutingInsightsView'
 import { AgentBuilder } from './components/AgentBuilder'
 import { BuildHome } from './components/BuildHome'
@@ -447,6 +448,7 @@ function SettingsLayout() {
           { to: ROUTES.chatApps, label: 'Chat apps' },
           { to: ROUTES.notifications, label: 'Notifications' },
           { to: ROUTES.eventSources, label: 'Event sources' },
+          { to: ROUTES.secrets, label: 'Secrets' },
         ]}
       />
       <Outlet />
@@ -556,6 +558,7 @@ export function AppRoutes() {
           <Route path="chat-apps" element={<ChatApps />} />
           <Route path="notifications" element={<NotificationsSettings />} />
           <Route path="event-sources" element={<EventSources />} />
+          <Route path="secrets" element={<SecretsView />} />
           <Route path="knowledge" element={<SettingsSection title="Knowledge" backTo={ROUTES.knowledge} tabs={[{ tab: 'knowledgebases' }]} />}>
             <Route index element={<SettingsIndex icon={ICON.knowledgebase}>Knowledge is the documents an agent can look things up in. Pick one to see how much is indexed.</SettingsIndex>} />
             <Route path=":ns/:name" element={<ConfigDetailRoute />} />
