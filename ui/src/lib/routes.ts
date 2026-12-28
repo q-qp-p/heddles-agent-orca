@@ -33,6 +33,7 @@ export const ROUTES = {
   notifications: '/settings/notifications',
   eventSources: '/settings/event-sources',
   secrets: '/settings/secrets',
+  quickstart: '/build/quickstart',
 } as const
 
 /** An evaluation dataset. */

@@ -56,6 +56,7 @@ import { SecretsView } from './components/SecretsView'
 import { RoutingInsightsView } from './components/RoutingInsightsView'
 import { AgentBuilder } from './components/AgentBuilder'
 import { BuildHome } from './components/BuildHome'
+import { OnboardingWizard } from './components/OnboardingWizard'
 import { EvalDatasets } from './components/EvalDatasets'
 import { EvalDatasetDetail } from './components/EvalDatasetDetail'
 import { EvalExperiments } from './components/EvalExperiments'
@@ -511,6 +512,7 @@ export function AppRoutes() {
 
         <Route path="build" element={<BuildGuard />}>
           <Route index element={<BuildHome />} />
+          <Route path="quickstart" element={<OnboardingWizard />} />
           <Route path="new" element={<AgentBuilder key="new" />} />
           <Route path=":ns/:name" element={<BuilderRoute />} />
         </Route>

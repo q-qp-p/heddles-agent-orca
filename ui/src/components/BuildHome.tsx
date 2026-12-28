@@ -42,6 +42,7 @@ export function BuildHome() {
 
   const actions = (
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <Link to={ROUTES.quickstart} style={isPhone ? linkButtonPhone : linkButton}>Quickstart setup</Link>
       <Link to={ROUTES.templates} style={isPhone ? linkButtonPhone : linkButton}>Use a template</Link>
       <Link to={buildNewPath} style={isPhone ? primaryLinkPhone : primaryLink}>Create an agent</Link>
     </div>
@@ -57,8 +58,10 @@ export function BuildHome() {
           <div role="status" style={{ color: ds.textMuted, fontSize: 13 }}>Loading your agents…</div>
         ) : agents.length === 0 ? (
           <EmptyState icon={ICON.agent} title="You have not built an agent yet">
-            Start from a blank page, or copy a template and change it. Agents managed in Git by your platform
-            team are on the Agents page.
+            New here? Use{' '}
+            <Link to={ROUTES.quickstart} style={{ color: ds.accent }}>Quickstart setup</Link>{' '}
+            to connect a model and create your first agent in one flow, or start from a blank page or template.
+            Agents managed in Git by your platform team are on the Agents page.
           </EmptyState>
         ) : (
           <ul aria-label="My agents" style={grid}>
