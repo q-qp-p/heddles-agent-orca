@@ -25,6 +25,7 @@ evaluations, and collaborative Agent Boards on Kubernetes. Its MCP server
   secret metadata (`list_secrets`), agent publishing, and full CRD CRUD.
 
 For complete parameter schemas and limits, read [references/tools.md](./references/tools.md).
+For copy-paste CRD manifests (`ModelProvider`, `ModelSelector`, `MCPServer`, `KnowledgeBase`, `Agent`, `AgentSchedule`), read [references/manifests.md](./references/manifests.md).
 If tools are missing or return auth/endpoint errors, see [references/setup.md](./references/setup.md).
 
 ## Choose the right primitive
@@ -98,6 +99,7 @@ If tools are missing or return auth/endpoint errors, see [references/setup.md](.
 
 ### 7. Managing CRDs, KnowledgeBases, Approvals, and Schedules (UI API)
 
+- **Creating models, MCP servers, KBs, and agents (`create_resource`)**: Call `list_secrets` first to discover user-created secret & key names (never ask users to paste secret values into chat — direct them to Web UI **Settings -> Secrets** or `aoctl secrets set`), then follow the copy-paste JSON manifests in [references/manifests.md](./references/manifests.md) (`apiVersion: "agentorca.agentorca.io/v1alpha1"`).
 - **CRD updates (`update_resource`)**: Always call `get_resource(kind, namespace, name)` first and preserve `metadata.resourceVersion` in `manifest` (stale versions return `409`). Only UI-owned resources (`agentorca.io/owner: ui`) can be edited or deleted via the UI API; Git-managed resources must be edited in Git.
 - **KnowledgeBase documents**: Check `list_kb_documents(namespace, name)` first to confirm `editable: true`. `put_kb_document` accepts raw UTF-8 text (e.g. `.md`, `.txt`) up to 512 KiB.
 - **Approvals**: `decide_approval` requires `admin` role and membership in the approval's `approverGroups` (if any). **Never approve or reject on your own without explicit user confirmation.**
