@@ -95,8 +95,8 @@ func TestVersion(t *testing.T) {
 	if err := json.NewDecoder(rec.Body).Decode(&v); err != nil {
 		t.Fatalf("bad json: %v", err)
 	}
-	if v["version"] != Version {
-		t.Fatalf("expected %q, got %q", Version, v["version"])
+	if v["version"] != buildVersion() {
+		t.Fatalf("expected %q, got %q", buildVersion(), v["version"])
 	}
 }
 

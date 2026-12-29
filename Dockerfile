@@ -24,6 +24,7 @@ COPY internal/agentrefs/ internal/agentrefs/
 COPY internal/apiserver/ internal/apiserver/
 COPY internal/boardcrypto/ internal/boardcrypto/
 COPY internal/boards/ internal/boards/
+COPY internal/buildinfo/ internal/buildinfo/
 COPY internal/checkpoint/ internal/checkpoint/
 COPY internal/compute/ internal/compute/
 COPY internal/connections/ internal/connections/
@@ -70,7 +71,10 @@ COPY internal/webhook/ internal/webhook/
 COPY third_party/switchyard/bindings/go/ third_party/switchyard/bindings/go/
 # END generated go-deps
 
-RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a -o bin/manager cmd/main.go
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -a \
+    -ldflags "-s -w -X github.com/heddles/agent-orca/internal/buildinfo.Version=${VERSION}" \
+    -o bin/manager cmd/main.go
 
 # Use distroless as minimal base image to package the manager binary
 # Refer to https://github.com/GoogleContainerTools/distroless for more details

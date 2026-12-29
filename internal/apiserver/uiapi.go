@@ -1499,7 +1499,7 @@ type SystemMetrics struct {
 func (s *UIServer) handleSystemStatus(w http.ResponseWriter, r *http.Request) {
 	resp := SystemStatusResponse{
 		StateConfigured:      s.stateConfigured,
-		Version:              Version,
+		Version:              buildVersion(),
 		RunHistoryConfigured: s.pgStore != nil,
 		SubSystems:           []SystemSubSystemStatus{},
 	}

@@ -14,6 +14,7 @@ import { canSee, canSeeSetupBanners, useRoles, type Roles } from '../lib/access'
 import { useNamespace } from '../lib/namespace'
 import { ROUTES } from '../lib/routes'
 import { useViewport } from '../lib/viewport'
+import { useBuildVersion } from '../lib/version'
 import logoLightUrl from '../../../assets/logo.png'
 import logoDarkUrl from '../../../assets/logo-dark.png'
 
@@ -150,6 +151,7 @@ function WorkspaceSwitcher({ fullWidth = false }: { fullWidth?: boolean }) {
 
 /** Tenant switcher shown in the top bar when the signed-in user belongs to more than one tenant. */
 function TenantSwitcher() {
+  const { isPhone } = useViewport()
   const [current, setCurrent] = useState('')
   const [tenants, setTenants] = useState<AccessibleTenant[]>([])
   const [switching, setSwitching] = useState(false)
@@ -181,14 +183,14 @@ function TenantSwitcher() {
   }
 
   return (
-    <label style={s.switcher}>
+    <label style={isPhone ? { ...s.switcher, flex: 1, minWidth: 0 } : s.switcher}>
       <span style={s.srOnly}>Tenant</span>
       <select
         aria-label="Tenant"
         value={current}
         disabled={switching}
         onChange={(e) => void onChange(e.target.value)}
-        style={s.select}
+        style={isPhone ? { ...s.select, ...s.selectPhone } : s.select}
         title="Switch active tenant"
       >
         {tenants.map((t) => (
@@ -205,7 +207,7 @@ function TenantSwitcher() {
  * User menu. The UI API has no "who am I" endpoint, so no name, tenant or role
  * can be shown yet; the menu offers sign-out via the OIDC logout route.
  */
-function UserMenu({ touch = false }: { touch?: boolean }) {
+function UserMenu({ touch = false, version = '' }: { touch?: boolean; version?: string }) {
   const [open, setOpen] = useState(false)
   const close = useCallback(() => setOpen(false), [])
   const ref = useDismiss(open, close)
@@ -223,6 +225,7 @@ function UserMenu({ touch = false }: { touch?: boolean }) {
       </button>
       {open && (
         <div role="menu" style={touch ? { ...s.menu, top: 48 } : s.menu}>
+          {version && <div style={s.menuNote} data-testid="menu-version">agent-orca {version}</div>}
           <div style={s.menuNote}>Signed in. Your name and role will appear here once the platform exposes them.</div>
           {/* A full page load: /oauth/logout is served by the API, not the SPA. */}
           <a role="menuitem" href="/oauth/logout" style={touch ? { ...s.menuItem, minHeight: 44, display: 'flex', alignItems: 'center' } : s.menuItem}>Sign out</a>
@@ -237,12 +240,15 @@ function MobileNavDrawer({
   groups,
   logoUrl,
   showWorkspaceSwitcher,
+  version,
   onClose,
   returnFocusTo,
 }: {
   groups: SidebarGroup[]
   logoUrl: string
   showWorkspaceSwitcher: boolean
+  /** Formatted build version shown in the footer; '' hides it. */
+  version: string
   onClose: () => void
   returnFocusTo: RefObject<HTMLButtonElement | null>
 }) {
@@ -316,6 +322,7 @@ function MobileNavDrawer({
           onNavigate={onClose}
           style={s.drawerSidebar}
         />
+        {version && <div style={s.drawerFooter} data-testid="drawer-version">agent-orca {version}</div>}
       </div>
     </div>
   )
@@ -358,6 +365,7 @@ export function AppShell() {
   const [theme, setTheme] = useState<Theme>(() => getPreferredTheme())
   const [drawerOpen, setDrawerOpen] = useState(false)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
+  const version = useBuildVersion()
 
   useEffect(() => {
     getSystemStatus()
@@ -397,7 +405,8 @@ export function AppShell() {
         <Link to={ROUTES.home} style={isPhone ? s.logoPhone : s.logo} aria-label="agent-orca home">
           <img src={logoUrl} alt="agent-orca logo" style={isPhone ? s.logoImgPhone : s.logoImg} />
         </Link>
-        <div style={s.topbarRight}>
+        {!isPhone && version && <span style={s.version} data-testid="build-version">{version}</span>}
+        <div style={isPhone ? { ...s.topbarRight, ...s.topbarRightPhone } : s.topbarRight}>
           <TenantSwitcher />
           {!isPhone && <WorkspaceSwitcher />}
           <button
@@ -409,7 +418,7 @@ export function AppShell() {
           >
             <Icon icon={theme === 'dark' ? ICON.moon : ICON.sun} size={isCompact ? 18 : 16} />
           </button>
-          <UserMenu touch={isCompact} />
+          <UserMenu touch={isCompact} version={isPhone ? version : ''} />
         </div>
       </header>
       {showStateBanner && canSeeSetupBanners(roles) && (
@@ -427,6 +436,7 @@ export function AppShell() {
           groups={sidebarGroups}
           logoUrl={logoUrl}
           showWorkspaceSwitcher={isPhone}
+          version={isPhone ? version : ''}
           onClose={() => setDrawerOpen(false)}
           returnFocusTo={menuBtnRef}
         />
@@ -466,7 +476,17 @@ const s: Record<string, CSSProperties> = {
   logoImg: { height: 28, width: 'auto', flexShrink: 0, objectFit: 'contain' },
   logoImgPhone: { height: 26, width: 'auto', flexShrink: 0, objectFit: 'contain' },
   topbarRight: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 },
+  topbarRightPhone: { flex: 1, minWidth: 0, justifyContent: 'flex-end' },
+  version: {
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, color: ds.textMuted,
+    whiteSpace: 'nowrap', flexShrink: 0, marginLeft: -8, marginRight: 8,
+  },
+  drawerFooter: {
+    padding: '10px 16px', borderTop: '1px solid var(--ds-border)', fontSize: 12, color: ds.textMuted,
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', flexShrink: 0,
+  },
   switcher: { display: 'flex', alignItems: 'center' },
+  selectPhone: { width: '100%', minWidth: 0, height: 44, fontSize: 16 },
   select: {
     height: 32, borderRadius: 6, border: '1px solid var(--ds-border)', background: ds.bg,
     color: ds.textSecondary, fontSize: 12, padding: '0 8px',

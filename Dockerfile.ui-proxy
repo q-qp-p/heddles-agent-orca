@@ -31,11 +31,15 @@ COPY third_party/switchyard/bindings/go/go.sum third_party/switchyard/bindings/g
 RUN go mod download
 # BEGIN generated go-deps (hack/gen-docker-copies; run `make docker-deps`, do not edit)
 COPY cmd/ui-proxy/ cmd/ui-proxy/
+COPY internal/buildinfo/ internal/buildinfo/
 # END generated go-deps
 # Copy the built SPA into the Go package directory so //go:embed dist works.
 COPY --from=ui-builder /ui/dist ./cmd/ui-proxy/dist/
+ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
-    go build -a -o bin/ui-proxy ./cmd/ui-proxy
+    go build -a \
+    -ldflags "-s -w -X github.com/heddles/agent-orca/internal/buildinfo.Version=${VERSION}" \
+    -o bin/ui-proxy ./cmd/ui-proxy
 
 # ── Stage 3: Runtime ─────────────────────────────────────────────────────────
 FROM gcr.io/distroless/static:nonroot

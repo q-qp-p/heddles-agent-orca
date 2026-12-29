@@ -25,15 +25,25 @@ import (
 
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/heddles/agent-orca/internal/buildinfo"
 	"github.com/heddles/agent-orca/internal/state"
 )
 
-// Version is the operator build version. Set at link time via:
+// Version overrides the build version. It exists so that builds linked with
 //
-//	go build -ldflags "-X github.com/heddles/agent-orca/internal/apiserver.Version=<v>"
+//	-X github.com/heddles/agent-orca/internal/apiserver.Version=<v>
 //
-// or left as "dev" for local builds.
-var Version = "dev"
+// keep working; new builds stamp buildinfo.Version instead.
+var Version = ""
+
+// buildVersion is the operator build version: the legacy override when set,
+// otherwise the stamped buildinfo.Version ("dev" for local builds).
+func buildVersion() string {
+	if Version != "" {
+		return Version
+	}
+	return buildinfo.Version
+}
 
 // k8sReady returns a readiness probe func for the Kubernetes API. nil k8s means
 // "no check" (returns nil). Otherwise it calls ServerVersion.
@@ -56,7 +66,7 @@ func healthzHandler(w http.ResponseWriter, _ *http.Request) {
 // versionHandler reports the build version.
 func versionHandler(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"version": Version})
+	_ = json.NewEncoder(w).Encode(map[string]string{"version": buildVersion()})
 }
 
 // readyzHandlerBuilder returns a readiness handler that checks the Kubernetes

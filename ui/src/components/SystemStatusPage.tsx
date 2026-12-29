@@ -16,6 +16,7 @@
  * (redundant status cue: icon + color), better-typography §11 (tabular-nums),
  * and better-ui §3 (shadow-based elevation).
  */
+import { formatVersion } from '../lib/version'
 import { useEffect, useState, useCallback, useMemo } from 'react'
 import { getSystemStatus, type SystemStatus, type MetricSample, type MetricRange } from '../api/sse'
 import { DSChip, DSCard, DSButton } from '../lib/primitives'
@@ -92,7 +93,7 @@ export function SystemStatusPage({ navigateToTab }: Props) {
           <DSButton variant="ghost" size="sm" icon onClick={() => void load()} aria-label="Refresh status" title="Refresh">
             <Icon icon={ICON.retry} size={14} />
           </DSButton>
-          <DSChip variant="neutral" size="sm">v{status.version ?? 'dev'}</DSChip>
+          <DSChip variant="neutral" size="sm">{formatVersion(status.version)}</DSChip>
         </div>
       </div>
 

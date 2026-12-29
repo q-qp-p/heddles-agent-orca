@@ -45,6 +45,7 @@ package main
 
 import (
 	"embed"
+	"encoding/json"
 	"flag"
 	"io"
 	"io/fs"
@@ -57,10 +58,20 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/heddles/agent-orca/internal/buildinfo"
 )
 
 //go:embed dist
 var embeddedUI embed.FS
+
+// versionHandler reports the build version of this binary. It is never cached,
+// so a rollout shows up on the next page load.
+func versionHandler(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]string{"version": buildinfo.Version})
+}
 
 func main() {
 	port := flag.String("port", "8080", "Listening port")
@@ -100,6 +111,10 @@ func main() {
 	fileServer := http.FileServer(http.FS(uiFS))
 
 	mux := http.NewServeMux()
+
+	// /api/version — this build's version, answered here (no session, no
+	// upstream call). The more specific pattern wins over /api/ below.
+	mux.HandleFunc("GET /api/version", versionHandler)
 
 	// /api/* — proxy to the operator with SA token auth.
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
