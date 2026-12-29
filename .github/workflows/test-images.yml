@@ -91,6 +91,8 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: |
+            VERSION=${{ needs.tags.outputs.image }}
           platforms: linux/amd64
           push: true
           tags: ghcr.io/heddles/agent-orca/${{ matrix.name }}:${{ needs.tags.outputs.image }}

@@ -91,6 +91,8 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
+          build-args: |
+            VERSION=${{ env.TAG }}
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
