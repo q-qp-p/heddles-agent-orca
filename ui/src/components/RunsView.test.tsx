@@ -91,4 +91,32 @@ describe('RunsView', () => {
     const title = await screen.findByText('No runs yet')
     expect(within(title.parentElement!).getByText(/send it a message/i)).toBeInTheDocument()
   })
+
+  it('pages live and archived runs together, 10 newest by default', async () => {
+    const at = (i: number) => ({ startTime: new Date(Date.UTC(2026, 10, 1, 0, i)).toISOString() })
+    listRuns.mockResolvedValue([run('live-new', 'Running', at(100))])
+    const past = Array.from({ length: 25 }, (_, i) => run(`past-${i}`, 'Succeeded', at(50 - i)))
+    listRunHistory.mockImplementation(async ({ limit, offset }: { limit: number; offset: number }) => (
+      { runs: past.slice(offset, offset + limit), total: past.length, limit, offset }
+    ))
+    render(<RunsView onNavigateToRun={vi.fn()} />)
+    await screen.findByRole('button', { name: 'View run live-new' })
+    const rows = () => screen.queryAllByRole('button', { name: /^View run / })
+    expect(rows()).toHaveLength(10)
+    expect(screen.getByText('26 runs found')).toBeInTheDocument()
+    expect(screen.getByText('1 of 3')).toBeInTheDocument()
+
+    const size = screen.getByLabelText('Rows per page')
+    expect(within(size).getAllByRole('option').map((o) => o.textContent)).toEqual(['10', '20', '50', '100'])
+
+    await userEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    expect(await screen.findByRole('button', { name: 'View run past-9' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'View run live-new' })).not.toBeInTheDocument()
+    expect(screen.getByText('2 of 3')).toBeInTheDocument()
+
+    await userEvent.selectOptions(size, '50')
+    expect(await screen.findByRole('button', { name: 'View run past-24' })).toBeInTheDocument()
+    expect(rows()).toHaveLength(26)
+    expect(screen.getByText('1 of 1')).toBeInTheDocument()
+  })
 })

@@ -10,13 +10,12 @@
  * better-accessibility §9 (redundant status cue via StatusBadge icon+color), and
  * better-typography §11 (tabular-nums for stable numeric columns).
  */
-import { useEffect, useState, useCallback, useMemo } from 'react'
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
 import {
   listRunHistory,
   listRuns,
   type AgentRunSummary,
   type RunHistorySummary,
-  type RunHistoryResponse,
 } from '../api/sse'
 import { StatusBadge } from './StatusBadge'
 import { DESIGN, ds } from '../lib/designSystem'
@@ -27,7 +26,9 @@ import { channelLabel, parseRunInput, runTitle } from '../lib/runText'
 import { nestRuns } from '../lib/runTree'
 import { duration, timeAgo } from '../lib/time'
 
-const PAGE_SIZES = [25, 50, 100]
+const PAGE_SIZES = [10, 20, 50, 100]
+/** The most rows one history request returns (the server caps `limit` here). */
+const HISTORY_CHUNK = 200
 const PHASE_OPTIONS = ['', 'Pending', 'Running', 'Succeeded', 'Failed', 'HandedOff', 'WaitingForInput']
 
 type SortKey = 'request' | 'agent' | 'status' | 'cost' | 'started' | 'duration'
@@ -56,12 +57,10 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('')
   const [startedBy, setStartedBy] = useState<StartedByFilter>('')
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const [page, setPage] = useState<RunHistoryResponse>({
-    runs: [],
-    total: 0,
-    limit: 50,
-    offset: 0,
-  })
+  const [pageSize, setPageSize] = useState(PAGE_SIZES[0])
+  const [pageIndex, setPageIndex] = useState(0)
+  /** The newest archived runs, as far back as the current page needs. */
+  const [history, setHistory] = useState<{ runs: RunHistorySummary[]; total: number }>({ runs: [], total: 0 })
   const [filters, setFilters] = useState({ phase: '', agentRef: initialAgent, search: '' })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -70,23 +69,49 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
   const [sortKey, setSortKey] = useState<SortKey>('started')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
 
+  // A response for a page or filter the user has since left is dropped.
+  const query = JSON.stringify([pageIndex, pageSize, filters, namespace])
+  const latestQuery = useRef(query)
+  latestQuery.current = query
+
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
+    let liveRuns: AgentRunSummary[] = []
+    let liveFailure: string | null = null
     try {
-      const data = await listRunHistory({
-        limit: page.limit,
-        offset: page.offset,
-        phase: filters.phase,
-        agentRef: filters.agentRef,
-        search: filters.search,
-        namespace,
-      })
-      setNotConfigured(false)
-      // Defensive: an older/empty archive may serialize `runs` as null; coerce
-      // to [] so the table never crashes the root render.
-      setPage({ ...data, runs: data.runs ?? [] })
+      liveRuns = await listRuns(namespace)
     } catch (e: any) {
+      liveFailure = e?.message ?? String(e)
+    }
+    try {
+      // Live and archived runs are paged together, so read the archive from the
+      // newest run through the end of this page. Archived copies of live runs
+      // are dropped when merging, hence the extra liveRuns.length.
+      const needed = (pageIndex + 1) * pageSize + liveRuns.length
+      const rows: RunHistorySummary[] = []
+      let total = 0
+      let received = 0
+      do {
+        const data = await listRunHistory({
+          limit: Math.min(HISTORY_CHUNK, needed - rows.length),
+          offset: rows.length,
+          phase: filters.phase,
+          agentRef: filters.agentRef,
+          search: filters.search,
+          namespace,
+        })
+        // An older/empty archive may serialize `runs` as null.
+        const batch = data.runs ?? []
+        received = batch.length
+        rows.push(...batch)
+        total = data.total
+      } while (received > 0 && rows.length < needed && rows.length < total)
+      if (latestQuery.current !== query) return
+      setNotConfigured(false)
+      setHistory({ runs: rows, total })
+    } catch (e: any) {
+      if (latestQuery.current !== query) return
       const msg = e?.message ?? String(e)
       // 503 with "not configured" body means the PostgreSQL archive is not wired.
       if (msg.includes('503') || msg.includes('not configured')) {
@@ -97,16 +122,11 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
         setError(msg)
       }
     }
-    try {
-      setLive(await listRuns(namespace))
-      setLiveError(null)
-    } catch (e: any) {
-      setLiveError(e?.message ?? String(e))
-    } finally {
-      setLoading(false)
-      setLastSynced(new Date())
-    }
-  }, [page.limit, page.offset, filters, namespace])
+    if (!liveFailure) setLive(liveRuns)
+    setLiveError(liveFailure)
+    setLoading(false)
+    setLastSynced(new Date())
+  }, [query])
 
   useEffect(() => {
     void load()
@@ -122,20 +142,18 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [load])
 
-  // Reset to first page when filters change (applied via the Apply button).
+  // A changed filter starts again from the newest runs.
   const handleFilterChange = (key: string, value: string) => {
+    setPageIndex(0)
     setFilters((prev) => ({ ...prev, [key]: value }))
   }
 
   const handleApply = () => {
-    setPage((prev) => ({ ...prev, offset: 0 }))
+    setPageIndex(0)
     void load()
   }
 
-  // Normalize to a non-null array: the backend may serialize an empty page as
-  // `runs: null` (nil slice), which crashes the spread/map below with
-  // "can't access property Symbol.iterator, t.runs is null".
-  const archived = page.runs ?? []
+  const archived = history.runs
 
   // Merge both sources. Archived rows are already filtered by the server; live
   // rows are filtered here with the same criteria. A run present in both is
@@ -158,10 +176,19 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
     return [...liveRows, ...archivedRows].filter((r) => !sourceFilter || r.source === sourceFilter)
   }, [live, archived, filters, sourceFilter, startedBy])
 
+  // Pages are cut newest first. A live run with no start time has only just
+  // been created, so it counts as the newest.
+  const pageRuns = useMemo(() => {
+    const startedAt = (r: RunRow) =>
+      r.startTime ? new Date(r.startTime).getTime() : r.source === 'live' ? Number.MAX_SAFE_INTEGER : 0
+    const start = pageIndex * pageSize
+    return [...runs].sort((a, b) => startedAt(b) - startedAt(a)).slice(start, start + pageSize)
+  }, [runs, pageIndex, pageSize])
+
   // Sort the current page's rows (local sort — better for responsiveness than
   // re-querying the server for a column click).
   const sorted = useMemo(() => {
-    const rows = [...runs]
+    const rows = [...pageRuns]
     const dir = sortDir === 'asc' ? 1 : -1
     rows.sort((a, b) => {
       let av: string | number, bv: string | number
@@ -191,7 +218,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
       return av === bv ? 0 : String(av) > String(bv) ? dir : -dir
     })
     return rows
-  }, [runs, sortKey, sortDir])
+  }, [pageRuns, sortKey, sortDir])
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -219,17 +246,23 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
     (filters.agentRef.trim() ? 1 : 0)
   const archivedShown = runs.filter((r) => r.source === 'archived').length
   const liveShown = runs.length - archivedShown
-  const total = liveShown + (sourceFilter === 'live' ? 0 : Math.max(page.total - (archived.length - archivedShown), archivedShown))
+  const noArchived = sourceFilter === 'live' || startedBy === 'schedule'
+  const total = liveShown + (noArchived ? 0 : Math.max(history.total - (archived.length - archivedShown), archivedShown))
   const firstRun = !loading && !filtered && !notConfigured && !error && !liveError && runs.length === 0
 
-  const totalPages = Math.ceil(page.total / page.limit)
-  const currentPage = totalPages > 0 ? Math.floor(page.offset / page.limit) + 1 : 0
+  const totalPages = Math.ceil(total / pageSize)
+  const currentPage = totalPages > 0 ? pageIndex + 1 : 0
+
+  // Runs can disappear (retention, deletion) while a later page is open.
+  useEffect(() => {
+    if (!loading && totalPages > 0 && pageIndex >= totalPages) setPageIndex(totalPages - 1)
+  }, [loading, totalPages, pageIndex])
 
   const handleReset = () => {
     setFilters({ phase: '', agentRef: '', search: '' })
     setSourceFilter('')
     setStartedBy('')
-    setPage((prev) => ({ ...prev, offset: 0 }))
+    setPageIndex(0)
     setTimeout(() => void load(), 0)
   }
 
@@ -314,7 +347,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
                   <label style={s.filterLabel}>Source</label>
                   <select
                     value={sourceFilter}
-                    onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
+                    onChange={(e) => { setSourceFilter(e.target.value as SourceFilter); setPageIndex(0) }}
                     style={{ ...s.select, ...s.mobileField }}
                     aria-label="Filter by source"
                   >
@@ -327,7 +360,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
                   <label style={s.filterLabel}>Started by</label>
                   <select
                     value={startedBy}
-                    onChange={(e) => setStartedBy(e.target.value as StartedByFilter)}
+                    onChange={(e) => { setStartedBy(e.target.value as StartedByFilter); setPageIndex(0) }}
                     style={{ ...s.select, ...s.mobileField }}
                     aria-label="Filter by who started the run"
                   >
@@ -400,7 +433,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
             <label style={s.filterLabel}>Source</label>
             <select
               value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value as SourceFilter)}
+              onChange={(e) => { setSourceFilter(e.target.value as SourceFilter); setPageIndex(0) }}
               style={s.select}
               aria-label="Filter by source"
             >
@@ -413,7 +446,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
             <label style={s.filterLabel}>Started by</label>
             <select
               value={startedBy}
-              onChange={(e) => setStartedBy(e.target.value as StartedByFilter)}
+              onChange={(e) => { setStartedBy(e.target.value as StartedByFilter); setPageIndex(0) }}
               style={s.select}
               aria-label="Filter by who started the run"
             >
@@ -468,7 +501,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
       </div>
 
       {/* Mobile card list or desktop table */}
-      {loading && runs.length === 0 ? (
+      {loading && sorted.length === 0 ? (
         <div style={s.loading}>Loading historical runs…</div>
       ) : isPhone ? (
         sorted.length === 0 ? (
@@ -542,13 +575,13 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
       )}
 
       {/* Pagination */}
-      {page.total > 0 && (
+      {total > 0 && (
         <div style={s.pagination}>
           <div style={s.pageSize}>
             <label>Rows per page:</label>
             <select
-              value={page.limit}
-              onChange={(e) => setPage((prev) => ({ ...prev, limit: Number(e.target.value), offset: 0 }))}
+              value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); setPageIndex(0) }}
               style={isPhone ? { ...s.selectSmall, minHeight: 44, padding: '6px 10px' } : s.selectSmall}
               aria-label="Rows per page"
             >
@@ -564,7 +597,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
             <button
               style={{ ...s.pageBtn, ...(isPhone ? s.pageBtnPhone : {}), opacity: currentPage <= 1 ? 0.4 : 1 }}
               disabled={currentPage <= 1 || loading}
-              onClick={() => setPage((prev) => ({ ...prev, offset: Math.max(0, prev.offset - prev.limit) }))}
+              onClick={() => setPageIndex((i) => Math.max(0, i - 1))}
               aria-label="Previous page"
             >
               <Icon icon={ICON.chevronRight} size={12} ariaHidden style={{ transform: 'rotate(180deg)' }} />
@@ -572,7 +605,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
             <button
               style={{ ...s.pageBtn, ...(isPhone ? s.pageBtnPhone : {}), opacity: currentPage >= totalPages ? 0.4 : 1 }}
               disabled={currentPage >= totalPages || loading}
-              onClick={() => setPage((prev) => ({ ...prev, offset: prev.offset + prev.limit }))}
+              onClick={() => setPageIndex((i) => i + 1)}
               aria-label="Next page"
             >
               <Icon icon={ICON.chevronRight} size={12} ariaHidden />
