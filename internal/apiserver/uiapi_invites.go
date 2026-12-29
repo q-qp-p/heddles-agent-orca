@@ -617,6 +617,20 @@ func slugForUser(subject string) string {
 	return "user-" + base + "-" + suffix
 }
 
+const (
+	personalTenantOwnerLabel = "agentorca.io/owner"
+	personalTenantOwnerUI    = "ui"
+)
+
+// isPersonalTenantConfig reports whether tc is a personal workspace created
+// through an invite, by structure rather than by name: its namespace is its own
+// name, that is its only allowed namespace, and it carries the UI owner label.
+func isPersonalTenantConfig(tc *agentorcav1alpha1.TenantConfig) bool {
+	return tc.Namespace == tc.Name &&
+		len(tc.Spec.AllowedNamespaces) == 1 && tc.Spec.AllowedNamespaces[0] == tc.Name &&
+		tc.Labels[personalTenantOwnerLabel] == personalTenantOwnerUI
+}
+
 func (s *UIServer) provisionPersonalTenant(ctx context.Context, subject string, inv storedInvite, now time.Time) (*agentorcav1alpha1.TenantConfig, error) {
 	nsName := slugForUser(subject)
 	// Ensure namespace exists (idempotent if user re-provisions or namespace exists).
@@ -689,18 +703,27 @@ func (s *UIServer) provisionPersonalTenant(ctx context.Context, subject string, 
 	if s.externalAuth != nil {
 		if tenants := s.externalAuth.FederatedLoginTenants(); len(tenants) > 0 && tenants[0].Spec.Federated != nil {
 			f := tenants[0].Spec.Federated.DeepCopy()
-			f.MatchClaim = ""
-			f.MatchValue = ""
+			// The workspace admits its owner only: the login claim that
+			// identifies the user (default sub) must carry the owner's ID.
+			f.MatchClaim = f.ClaimMappings.UserID
+			if f.MatchClaim == "" {
+				f.MatchClaim = claimSub
+			}
+			f.MatchValue = subject
 			fedCfg = f
 		}
 	}
 
+	tenantID, err := tenancy.NewID()
+	if err != nil {
+		return nil, err
+	}
 	tc := &agentorcav1alpha1.TenantConfig{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      nsName,
 			Namespace: nsName,
 			Labels: map[string]string{
-				"agentorca.io/owner": "ui",
+				personalTenantOwnerLabel: personalTenantOwnerUI,
 			},
 		},
 		Spec: agentorcav1alpha1.TenantConfigSpec{
@@ -708,10 +731,16 @@ func (s *UIServer) provisionPersonalTenant(ctx context.Context, subject string, 
 			Federated:         fedCfg,
 			AllowedNamespaces: []string{nsName},
 			BudgetPerDayUSD:   inv.BudgetPerDayUSD,
+			TenantID:          tenantID,
+			// An explicit, empty roles block (not nil): the workspace has members
+			// only. A nil block would make every signed-in user of the IdP a
+			// runner and hide a member's lower role.
+			Roles: &agentorcav1alpha1.TenantRoles{},
 			Members: []agentorcav1alpha1.TenantMember{
 				{
 					Subject: subject,
-					Role:    inv.Role,
+					// The workspace belongs to its creator.
+					Role:    string(tenancy.RoleAdmin),
 					AddedBy: inv.CreatedBy,
 					AddedAt: now.Format(time.RFC3339),
 				},

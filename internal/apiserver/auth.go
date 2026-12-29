@@ -116,6 +116,9 @@ type TenantIdentity struct {
 	Via string
 }
 
+// claimSub is the standard OIDC subject claim.
+const claimSub = "sub"
+
 // How the UI API authenticated a request (TenantIdentity.Via).
 const (
 	identityViaSession = "session"
@@ -793,7 +796,7 @@ func (a *ExternalAuth) validateFederatedToken(ctx context.Context, tokenString s
 	// user claim is a machine caller.
 	userClaim, groupsClaim := fed.ClaimMappings.UserID, fed.ClaimMappings.Groups
 	if userClaim == "" {
-		userClaim = "sub"
+		userClaim = claimSub
 	}
 	if groupsClaim == "" {
 		groupsClaim = "groups"
@@ -867,7 +870,7 @@ func fedMemberMatches(tc *agentorcav1alpha1.TenantConfig, claims map[string]any)
 		return false
 	}
 	email, _ := claims["email"].(string)
-	sub, _ := claims["sub"].(string)
+	sub, _ := claims[claimSub].(string)
 	var mapped string
 	if userClaim := tc.Spec.Federated.ClaimMappings.UserID; userClaim != "" {
 		mapped, _ = claims[userClaim].(string)
@@ -905,13 +908,18 @@ func (a *ExternalAuth) ResolveFederatedTenant(issuer string, claims map[string]a
 
 // FederatedLoginTenants returns federated TenantConfigs configured for the
 // interactive (authorization-code) login flow — i.e. whose FederatedAuthConfig
-// carries a ClientSecretRef or RedirectURI. Used to render the /oauth/login picker.
+// carries a ClientSecretRef or RedirectURI — other than personal workspaces.
+// Used to render the /oauth/login picker.
 func (a *ExternalAuth) FederatedLoginTenants() []*agentorcav1alpha1.TenantConfig {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	var out []*agentorcav1alpha1.TenantConfig
 	for _, tc := range a.tenantByName {
 		if tc.Spec.AuthMode != authModeFederated || tc.Spec.Federated == nil || !fedIsLoginCapable(tc.Spec.Federated) {
+			continue
+		}
+		// Personal workspaces are reached by their owner, not picked from a list.
+		if isPersonalTenantConfig(tc) {
 			continue
 		}
 		out = append(out, tc)

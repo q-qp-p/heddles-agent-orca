@@ -97,3 +97,22 @@ func TestMachineRoles(t *testing.T) {
 		}
 	}
 }
+
+// Unset roles are the legacy shared-tenant fallback (every signed-in user is a
+// runner); an explicit empty block is members-only. Personal workspaces rely
+// on the second, shared tenants on the first.
+func TestUnsetAndEmptyRolesDiffer(t *testing.T) {
+	if got := RolesFor(nil, []string{"any"}); len(got) != len(DefaultRole.Expand()) {
+		t.Errorf("unset roles: %v, want the default role", got)
+	}
+	if got := RolesFor(&agentorcav1alpha1.TenantRoles{}, []string{"any"}); len(got) != 0 {
+		t.Errorf("empty roles: %v, want no access without a membership", got)
+	}
+	// With a member entry, an empty roles block grants exactly the member's
+	// role: a viewer is not promoted to runner.
+	member, _ := MemberRoleFor([]agentorcav1alpha1.TenantMember{{Subject: "v", Role: "viewer"}}, "v")
+	got := MergeRoles(RolesFor(&agentorcav1alpha1.TenantRoles{}, nil), member.Expand())
+	if len(got) != len(RoleViewer.Expand()) {
+		t.Errorf("viewer member of an empty-roles tenant: %v", got)
+	}
+}

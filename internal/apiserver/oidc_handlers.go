@@ -636,8 +636,8 @@ func (h *OIDCLoginHandler) handleCallback(w http.ResponseWriter, r *http.Request
 	// trust), exactly as for a bearer token.
 	claims := make(map[string]any, len(principal.Claims)+2)
 	maps.Copy(claims, principal.Claims)
-	if _, ok := claims["sub"]; !ok && principal.Subject != "" {
-		claims["sub"] = principal.Subject
+	if _, ok := claims[claimSub]; !ok && principal.Subject != "" {
+		claims[claimSub] = principal.Subject
 	}
 	if _, ok := claims["email"]; !ok && principal.Email != "" {
 		claims["email"] = principal.Email

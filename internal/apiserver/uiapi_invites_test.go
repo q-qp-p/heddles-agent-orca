@@ -393,3 +393,48 @@ func TestTenantListAndSwitch(t *testing.T) {
 		t.Fatalf("expected 403 switching to unauthorized tenant, got %d", rec.Code)
 	}
 }
+
+// A provisioned personal workspace admits its owner only and has an explicit
+// empty roles block, a pinned tenant ID and an admin owner, whatever role the
+// invite named.
+func TestProvisionedPersonalTenantIsClosed(t *testing.T) {
+	shared := loginTenant("shared", "repository_owner", "acme")
+	s, _ := newTestInviteServer(t)
+	s.externalAuth = testAuth(t, testRSAKey(t), shared)
+
+	tc, err := s.provisionPersonalTenant(context.Background(), "alice-sub", storedInvite{NewTenant: true, Role: "viewer"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tc.Spec.Roles == nil || tc.Spec.Roles.Admin != nil || tc.Spec.Roles.DefaultRole != "" {
+		t.Errorf("roles = %+v, want an explicit empty block", tc.Spec.Roles)
+	}
+	if !tenancy.ValidID(tc.Spec.TenantID) {
+		t.Errorf("tenantID = %q, want a pinned valid ID", tc.Spec.TenantID)
+	}
+	if len(tc.Spec.Members) != 1 || tc.Spec.Members[0].Role != "admin" || tc.Spec.Members[0].Subject != "alice-sub" {
+		t.Errorf("members = %+v", tc.Spec.Members)
+	}
+	fed := tc.Spec.Federated
+	if fed == nil || fed.MatchClaim != "sub" || fed.MatchValue != "alice-sub" {
+		t.Errorf("federated = %+v, want matchClaim sub = owner", fed)
+	}
+	if !isPersonalTenantConfig(tc) {
+		t.Error("provisioned workspace not recognised as personal")
+	}
+	// Another user of the same IdP is not admitted, even if the owner is removed.
+	tc.Spec.Members = nil
+	if federatedTenantAdmits(tc, map[string]any{"sub": "bob-sub"}) {
+		t.Error("another user was admitted to a personal workspace")
+	}
+	if !federatedTenantAdmits(tc, map[string]any{"sub": "alice-sub"}) {
+		t.Error("the owner was not admitted")
+	}
+	// Only the owner's workspace exists; it is not offered by the login picker.
+	s.externalAuth.tenantByName[tc.Name] = tc
+	for _, l := range s.externalAuth.FederatedLoginTenants() {
+		if l.Name == tc.Name {
+			t.Error("personal workspace listed as a login tenant")
+		}
+	}
+}
