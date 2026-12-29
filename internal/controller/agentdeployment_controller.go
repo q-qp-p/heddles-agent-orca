@@ -95,6 +95,10 @@ type AgentDeploymentReconciler struct {
 	// requires a tenant API key. Injected from the HINDSIGHT_API_KEY env var; the
 	// operator mirrors it into each run namespace (see ensureHindsightKeySecret).
 	HindsightAPIKey string
+	// HindsightRecallTimeout is the default hindsight recall (and bank-ensure)
+	// timeout written into router configs when an Agent does not override
+	// spec.memory.hindsight.recallTimeout. Injected from HINDSIGHT_RECALL_TIMEOUT.
+	HindsightRecallTimeout time.Duration
 	// BoardsEnabled is true when Agent Boards are enabled on the platform, so
 	// warm pods are offered the built-in board tools.
 	BoardsEnabled bool
@@ -918,7 +922,7 @@ func (r *AgentDeploymentReconciler) buildDeploymentRouterConfig( //nolint:gocycl
 		SystemPrompt:               agent.Spec.SystemPrompt,
 		KnowledgeBases:             kbConfigs,
 		LongTermMemory:             longTermMemory,
-		Hindsight:                  hindsightConfig(agent, r.HindsightURL),
+		Hindsight:                  hindsightConfig(agent, r.HindsightURL, r.HindsightRecallTimeout),
 		Filesystem:                 fsCfg,
 		Shell:                      shellCfg,
 		Terminal:                   terminalCfg,

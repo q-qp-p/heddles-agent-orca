@@ -17,6 +17,8 @@ limitations under the License.
 package controller
 
 import (
+	"time"
+
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/memory"
 	"github.com/heddles/agent-orca/internal/router"
@@ -30,9 +32,10 @@ const defaultHindsightBankTemplate = memory.DefaultBankIDTemplate
 // Hindsight is opt-in: it runs only when the Agent sets spec.memory.hindsight
 // (enabled defaults to true there). Recall and retain on every turn add
 // latency and spend to every LLM call, and retaining a one-shot run's turns
-// would carry its untrusted input into later runs. defaultURL is the
-// operator's configured endpoint, used when the Agent names none.
-func hindsightConfig(agent *agentorcav1alpha1.Agent, defaultURL string) router.HindsightConfig {
+// would carry its untrusted input into later runs. defaultURL and
+// defaultRecallTimeout are the operator's configured defaults, used when the
+// Agent leaves those fields unset.
+func hindsightConfig(agent *agentorcav1alpha1.Agent, defaultURL string, defaultRecallTimeout time.Duration) router.HindsightConfig {
 	if agent.Spec.Memory == nil || agent.Spec.Memory.Hindsight == nil || !agent.Spec.Memory.Hindsight.Enabled {
 		return router.HindsightConfig{}
 	}
@@ -44,6 +47,11 @@ func hindsightConfig(agent *agentorcav1alpha1.Agent, defaultURL string) router.H
 		RecallBudget:      h.RecallBudget,
 		RecallMaxTokens:   h.RecallMaxTokens,
 		RetainOnEveryTurn: h.RetainOnEveryTurn,
+	}
+	if h.RecallTimeout != nil && h.RecallTimeout.Duration > 0 {
+		cfg.RecallTimeout = h.RecallTimeout.Duration
+	} else if defaultRecallTimeout > 0 {
+		cfg.RecallTimeout = defaultRecallTimeout
 	}
 	if cfg.URL == "" {
 		cfg.URL = defaultURL

@@ -211,7 +211,7 @@ func agentUsesRouterMCP(agent *agentorcav1alpha1.Agent, run *agentorcav1alpha1.A
 	if run != nil && run.Annotations[AnnotationSkipMemory] == annotationTrue {
 		return false
 	}
-	h := hindsightConfig(agent, defaultHindsightURL)
+	h := hindsightConfig(agent, defaultHindsightURL, 0)
 	return h.Enabled && h.URL != ""
 }
 

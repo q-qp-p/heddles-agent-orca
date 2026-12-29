@@ -310,6 +310,14 @@ func main() {
 	llmReqTimeout := parseLLMRequestTimeout()
 	setupLog.Info("LLM request timeout", "timeout", llmReqTimeout)
 
+	// Hindsight recall timeout (per recall and bank-ensure call on the LLM hot path).
+	// Set HINDSIGHT_RECALL_TIMEOUT (e.g. "5s") via chart value hindsight.recallTimeout;
+	// 0 leaves routers at memory.DefaultRecallTimeout (2s) unless an Agent overrides it.
+	hindsightRecallTimeout := parseHindsightRecallTimeout()
+	if hindsightRecallTimeout > 0 {
+		setupLog.Info("Hindsight recall timeout", "timeout", hindsightRecallTimeout)
+	}
+
 	// Context compaction (#47): the conversation is compacted when it reaches
 	// CONTEXT_COMPACTION_THRESHOLD of the window (default 0.8), by a model-written
 	// summary or, with CONTEXT_COMPACTION_MODE=truncate, by dropping the oldest
@@ -634,6 +642,7 @@ func main() {
 		ContextCompactionMode:      compactionMode,
 		HindsightURL:               os.Getenv("HINDSIGHT_URL"),
 		HindsightAPIKey:            os.Getenv("HINDSIGHT_API_KEY"),
+		HindsightRecallTimeout:     hindsightRecallTimeout,
 		OperatorNamespace:          os.Getenv("POD_NAMESPACE"),
 		Sandboxes:                  sandboxes,
 		SandboxPlacement:           sandboxPlacement,
@@ -661,6 +670,7 @@ func main() {
 		ContextCompactionMode:      compactionMode,
 		HindsightURL:               os.Getenv("HINDSIGHT_URL"),
 		HindsightAPIKey:            os.Getenv("HINDSIGHT_API_KEY"),
+		HindsightRecallTimeout:     hindsightRecallTimeout,
 		BoardsEnabled:              boardsRT != nil,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "AgentDeployment")
@@ -1242,6 +1252,22 @@ func parseLLMRequestTimeout() time.Duration {
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
 		return time.Hour
+	}
+	return d
+}
+
+// parseHindsightRecallTimeout reads the HINDSIGHT_RECALL_TIMEOUT env var (a Go
+// duration such as "5s", "2500ms") and returns it. Returns 0 when unset or
+// invalid so callers fall back to memory.DefaultRecallTimeout (2s).
+func parseHindsightRecallTimeout() time.Duration {
+	v := strings.TrimSpace(os.Getenv("HINDSIGHT_RECALL_TIMEOUT"))
+	if v == "" {
+		return 0
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		setupLog.Info("WARNING: invalid HINDSIGHT_RECALL_TIMEOUT; using default", "value", v)
+		return 0
 	}
 	return d
 }

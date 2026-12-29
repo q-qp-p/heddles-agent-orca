@@ -262,6 +262,12 @@ spec:
                           (hindsight's max_tokens). Default 1024.
                         minimum: 64
                         type: integer
+                      recallTimeout:
+                        description: |-
+                          RecallTimeout caps hindsight recall (and bank-ensure) calls on the LLM
+                          request hot path (e.g. "5s"). When omitted, the operator default
+                          (HINDSIGHT_RECALL_TIMEOUT / chart hindsight.recallTimeout) or 2s applies.
+                        type: string
                       retainOnEveryTurn:
                         default: false
                         description: |-

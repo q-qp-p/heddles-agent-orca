@@ -104,3 +104,62 @@ func TestConfigFromEnv_CompactionRatioDefault(t *testing.T) {
 		t.Errorf("default ContextCompactionRatio = %v, want 0.5", cfg.ContextCompactionRatio)
 	}
 }
+
+func TestConfigFromEnv_HindsightRecallTimeout(t *testing.T) {
+	tests := []struct {
+		name     string
+		jsonBody string
+		envVal   string
+		want     time.Duration
+	}{
+		{
+			name:     "defaults to 2s when unset in JSON and env",
+			jsonBody: `{"hindsight":{"enabled":true}}`,
+			want:     defaultHindsightRecallTimeout,
+		},
+		{
+			name:     "uses HINDSIGHT_RECALL_TIMEOUT env fallback when omitted from JSON",
+			jsonBody: `{"hindsight":{"enabled":true}}`,
+			envVal:   "5s",
+			want:     5 * time.Second,
+		},
+		{
+			name:     "invalid HINDSIGHT_RECALL_TIMEOUT falls back to default",
+			jsonBody: `{"hindsight":{"enabled":true}}`,
+			envVal:   "not-a-duration",
+			want:     defaultHindsightRecallTimeout,
+		},
+		{
+			name:     "non-positive HINDSIGHT_RECALL_TIMEOUT falls back to default",
+			jsonBody: `{"hindsight":{"enabled":true}}`,
+			envVal:   "-3s",
+			want:     defaultHindsightRecallTimeout,
+		},
+		{
+			name:     "JSON recallTimeout overrides HINDSIGHT_RECALL_TIMEOUT env",
+			jsonBody: fmt.Sprintf(`{"hindsight":{"enabled":true,"recallTimeout":%d}}`, (7 * time.Second).Nanoseconds()),
+			envVal:   "5s",
+			want:     7 * time.Second,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "router-config.json")
+			if err := os.WriteFile(path, []byte(tt.jsonBody), 0o644); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			t.Setenv("AGENTORC_ROUTER_CONFIG", path)
+			t.Setenv("HINDSIGHT_RECALL_TIMEOUT", tt.envVal)
+
+			cfg, err := ConfigFromEnv()
+			if err != nil {
+				t.Fatalf("ConfigFromEnv: %v", err)
+			}
+			if cfg.Hindsight.RecallTimeout != tt.want {
+				t.Fatalf("Hindsight.RecallTimeout = %v, want %v", cfg.Hindsight.RecallTimeout, tt.want)
+			}
+		})
+	}
+}

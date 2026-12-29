@@ -693,26 +693,43 @@ func ConfigFromEnv() (*Config, error) {
 		cfg.EpisodicMemory.SummaryEvery = 0
 	}
 
-	// Hindsight defaults
-	if cfg.Hindsight.URL == "" {
-		cfg.Hindsight.URL = "http://hindsight-api.hindsight.svc.cluster.local:8888"
+	applyHindsightDefaults(&cfg.Hindsight)
+
+	return &cfg, nil
+}
+
+// applyHindsightDefaults fills in default Hindsight settings and reads
+// secret/env fallbacks (HINDSIGHT_API_KEY, HINDSIGHT_RECALL_TIMEOUT).
+func applyHindsightDefaults(h *HindsightConfig) {
+	if h.URL == "" {
+		h.URL = "http://hindsight-api.hindsight.svc.cluster.local:8888"
 	}
 	// HINDSIGHT_URL env var overrides the URL when set.
 	if url, _ := os.LookupEnv("HINDSIGHT_URL"); url != "" {
-		slog.Warn("HINDSIGHT_URL env var exists but the system is set to use a different url; using pre-configured hindsight url", "url", cfg.Hindsight.URL)
+		slog.Warn("HINDSIGHT_URL env var exists but the system is set to use a different url; using pre-configured hindsight url", "url", h.URL)
 	}
 
-	cfg.Hindsight.APIKey = strings.TrimSpace(os.Getenv("HINDSIGHT_API_KEY"))
+	h.APIKey = strings.TrimSpace(os.Getenv("HINDSIGHT_API_KEY"))
 
-	if cfg.Hindsight.RecallBudget <= 0 {
-		cfg.Hindsight.RecallBudget = 5
+	if h.RecallBudget <= 0 {
+		h.RecallBudget = 5
 	}
-	if cfg.Hindsight.RecallMaxTokens <= 0 {
-		cfg.Hindsight.RecallMaxTokens = 1024
+	if h.RecallMaxTokens <= 0 {
+		h.RecallMaxTokens = 1024
+	}
+	if h.RecallTimeout <= 0 {
+		if raw := strings.TrimSpace(os.Getenv("HINDSIGHT_RECALL_TIMEOUT")); raw != "" {
+			if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+				h.RecallTimeout = d
+			} else {
+				slog.Warn("invalid HINDSIGHT_RECALL_TIMEOUT; using default", "value", raw, "default", defaultHindsightRecallTimeout)
+			}
+		}
+	}
+	if h.RecallTimeout <= 0 {
+		h.RecallTimeout = defaultHindsightRecallTimeout
 	}
 	// RetainOnEveryTurn is honored as configured (the Agent CRD applies
 	// +kubebuilder:default=true when omitted, while explicit false must be
 	// preserved rather than overwritten here).
-
-	return &cfg, nil
 }

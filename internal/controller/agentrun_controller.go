@@ -140,6 +140,10 @@ type AgentRunReconciler struct {
 	// requires a tenant API key. Injected from the HINDSIGHT_API_KEY env var; the
 	// operator mirrors it into each run namespace (see ensureHindsightKeySecret).
 	HindsightAPIKey string
+	// HindsightRecallTimeout is the default hindsight recall (and bank-ensure)
+	// timeout written into router configs when an Agent does not override
+	// spec.memory.hindsight.recallTimeout. Injected from HINDSIGHT_RECALL_TIMEOUT.
+	HindsightRecallTimeout time.Duration
 	// OperatorNamespace is the namespace the operator runs in (POD_NAMESPACE). Per-run
 	// NetworkPolicies allow its pods to scrape the model-router's :9091 metrics.
 	OperatorNamespace string
@@ -1399,7 +1403,7 @@ func (r *AgentRunReconciler) buildRouterConfig( //nolint:gocyclo
 		Safeguards:                 safeguards,
 		EpisodicMemory:             episodicMemory,
 		LongTermMemory:             longTermMemory,
-		Hindsight:                  hindsightConfig(agent, r.HindsightURL),
+		Hindsight:                  hindsightConfig(agent, r.HindsightURL, r.HindsightRecallTimeout),
 		Filesystem:                 fsCfg,
 		Shell:                      shellCfg,
 		Terminal:                   terminalCfg,

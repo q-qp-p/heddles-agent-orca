@@ -247,6 +247,10 @@ spec:
             {{- end }}
             - name: HINDSIGHT_URL
               value: {{ .Values.hindsight.url | quote }}
+            {{- if .Values.hindsight.recallTimeout }}
+            - name: HINDSIGHT_RECALL_TIMEOUT
+              value: {{ .Values.hindsight.recallTimeout | quote }}
+            {{- end }}
             {{- if .Values.hindsight.apiKeySecret.name }}
             - name: HINDSIGHT_API_KEY
               valueFrom:

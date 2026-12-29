@@ -332,3 +332,60 @@ func TestHindsightHandoffAndConfirmFix_RetainBoundaries(t *testing.T) {
 		t.Errorf("unexpected confirm_fix retain: %+v", cf)
 	}
 }
+
+func TestHindsightRecall_RespectsConfiguredTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost && strings.HasSuffix(req.URL.Path, "/memories/recall") {
+			select {
+			case <-time.After(120 * time.Millisecond):
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"results":[{"id":"m1","text":"remembered fact"}]}`))
+			case <-req.Context().Done():
+			}
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	// Tight timeout cancels before the 120ms backend responds.
+	rShort, err := New(&Config{
+		RunNamespace: "ns",
+		AgentName:    "agent",
+		Providers:    []ProviderConfig{{Name: "p1", LiteLLMModel: "m"}},
+		Hindsight: HindsightConfig{
+			Enabled:         true,
+			URL:             srv.URL,
+			RecallBudget:    5,
+			RecallMaxTokens: 1024,
+			RecallTimeout:   40 * time.Millisecond,
+		},
+	}, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("New rShort: %v", err)
+	}
+	if _, _, _, outcome, err := rShort.hindsightRecallDetailed(context.Background(), "query"); err == nil || outcome != hindsightOutcomeTimeout {
+		t.Fatalf("short timeout: outcome=%q err=%v, want timeout error", outcome, err)
+	}
+
+	// Generous timeout completes cleanly.
+	rLong, err := New(&Config{
+		RunNamespace: "ns",
+		AgentName:    "agent",
+		Providers:    []ProviderConfig{{Name: "p1", LiteLLMModel: "m"}},
+		Hindsight: HindsightConfig{
+			Enabled:         true,
+			URL:             srv.URL,
+			RecallBudget:    5,
+			RecallMaxTokens: 1024,
+			RecallTimeout:   500 * time.Millisecond,
+		},
+	}, nil, nil, nil)
+	if err != nil {
+		t.Fatalf("New rLong: %v", err)
+	}
+	out, count, _, outcome, err := rLong.hindsightRecallDetailed(context.Background(), "query")
+	if err != nil || outcome != hindsightOutcomeOK || count != 1 || !strings.Contains(out, "remembered fact") {
+		t.Fatalf("long timeout: out=%q count=%d outcome=%q err=%v, want ok with remembered fact", out, count, outcome, err)
+	}
+}

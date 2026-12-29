@@ -18,6 +18,9 @@ package controller
 
 import (
 	"testing"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/router"
@@ -31,25 +34,36 @@ func TestHindsightConfig(t *testing.T) {
 		}}
 	}
 	tests := []struct {
-		name  string
-		agent *agentorcav1alpha1.Agent
-		want  router.HindsightConfig
+		name                 string
+		agent                *agentorcav1alpha1.Agent
+		defaultRecallTimeout time.Duration
+		want                 router.HindsightConfig
 	}{
-		{"no memory block is off", &agentorcav1alpha1.Agent{}, router.HindsightConfig{}},
-		{"memory without hindsight is off", withMemory(nil), router.HindsightConfig{}},
+		{"no memory block is off", &agentorcav1alpha1.Agent{}, 5 * time.Second, router.HindsightConfig{}},
+		{"memory without hindsight is off", withMemory(nil), 5 * time.Second, router.HindsightConfig{}},
 		{"explicitly disabled is off", withMemory(&agentorcav1alpha1.HindsightMemoryConfig{Enabled: false}),
-			router.HindsightConfig{}},
-		{"enabled gets the defaults", withMemory(&agentorcav1alpha1.HindsightMemoryConfig{Enabled: true}),
-			router.HindsightConfig{Enabled: true, URL: defaultURL, BankIDTemplate: "{namespace}--{agent-name}", RecallBudget: 5, RecallMaxTokens: 1024}},
-		{"agent settings win", withMemory(&agentorcav1alpha1.HindsightMemoryConfig{
-			Enabled: true, URL: "http://h:1", BankIDTemplate: "{namespace}--{deployment}", RecallBudget: 9, RecallMaxTokens: 512, RetainOnEveryTurn: true,
-		}), router.HindsightConfig{
-			Enabled: true, URL: "http://h:1", BankIDTemplate: "{namespace}--{deployment}", RecallBudget: 9, RecallMaxTokens: 512, RetainOnEveryTurn: true,
+			5 * time.Second, router.HindsightConfig{}},
+		{"enabled gets the defaults when operator timeout unset", withMemory(&agentorcav1alpha1.HindsightMemoryConfig{Enabled: true}),
+			0, router.HindsightConfig{Enabled: true, URL: defaultURL, BankIDTemplate: "{namespace}--{agent-name}", RecallBudget: 5, RecallMaxTokens: 1024}},
+		{"operator default recallTimeout applies when agent omits it", withMemory(&agentorcav1alpha1.HindsightMemoryConfig{Enabled: true}),
+			5 * time.Second, router.HindsightConfig{Enabled: true, URL: defaultURL, BankIDTemplate: "{namespace}--{agent-name}", RecallBudget: 5, RecallMaxTokens: 1024, RecallTimeout: 5 * time.Second}},
+		{"agent settings win including recallTimeout", withMemory(&agentorcav1alpha1.HindsightMemoryConfig{
+			Enabled: true, URL: "http://h:1", BankIDTemplate: "{namespace}--{deployment}", RecallBudget: 9, RecallMaxTokens: 512,
+			RecallTimeout: &metav1.Duration{Duration: 7 * time.Second}, RetainOnEveryTurn: true,
+		}), 5 * time.Second, router.HindsightConfig{
+			Enabled: true, URL: "http://h:1", BankIDTemplate: "{namespace}--{deployment}", RecallBudget: 9, RecallMaxTokens: 512,
+			RecallTimeout: 7 * time.Second, RetainOnEveryTurn: true,
+		}},
+		{"non-positive agent recallTimeout falls back to operator default", withMemory(&agentorcav1alpha1.HindsightMemoryConfig{
+			Enabled: true, RecallTimeout: &metav1.Duration{Duration: 0},
+		}), 5 * time.Second, router.HindsightConfig{
+			Enabled: true, URL: defaultURL, BankIDTemplate: "{namespace}--{agent-name}", RecallBudget: 5, RecallMaxTokens: 1024,
+			RecallTimeout: 5 * time.Second,
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := hindsightConfig(tt.agent, defaultURL); got != tt.want {
+			if got := hindsightConfig(tt.agent, defaultURL, tt.defaultRecallTimeout); got != tt.want {
 				t.Errorf("config = %+v\nwant %+v", got, tt.want)
 			}
 		})

@@ -146,7 +146,7 @@ func (r *AgentRunReconciler) ensureTerminalMemoryDigest(ctx context.Context, run
 		return
 	}
 
-	cfg := hindsightConfig(&agent, r.HindsightURL)
+	cfg := hindsightConfig(&agent, r.HindsightURL, r.HindsightRecallTimeout)
 	if !cfg.Enabled || cfg.URL == "" {
 		return
 	}
@@ -169,8 +169,9 @@ func (r *AgentRunReconciler) ensureTerminalMemoryDigest(ctx context.Context, run
 	digest := memory.BuildTerminalDigest(r.buildTerminalDigestInput(ctx, run, trustTier))
 
 	memClient := memory.NewClient(memory.ClientConfig{
-		URL:    cfg.URL,
-		APIKey: r.HindsightAPIKey,
+		URL:           cfg.URL,
+		APIKey:        r.HindsightAPIKey,
+		RecallTimeout: cfg.RecallTimeout,
 	})
 
 	if bankElapsed, bankOutcome, bankErr := memClient.EnsureBank(ctx, bankID); bankErr != nil {

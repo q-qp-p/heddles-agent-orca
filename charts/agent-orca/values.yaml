@@ -695,6 +695,10 @@ hindsight:
   bankIdTemplate: "{namespace}--{agent-name}"
   # Recall budget per LLM turn
   recallBudget: 5
+  # Recall timeout (Go duration, e.g. "2s", "5s") for hindsight recall and
+  # bank-ensure calls on the LLM request hot path. Agents can override per-Agent
+  # via spec.memory.hindsight.recallTimeout.
+  recallTimeout: "2s"
   # Retain conversation after every turn (defaults to false; boundary retentions
   # handle terminal digests, compaction, clarify Q&A, confirmed fixes, and handoffs)
   retainOnEveryTurn: false

@@ -656,6 +656,11 @@ type HindsightMemoryConfig struct {
 	// +kubebuilder:validation:Minimum=64
 	// +optional
 	RecallMaxTokens int `json:"recallMaxTokens,omitempty"`
+	// RecallTimeout caps hindsight recall (and bank-ensure) calls on the LLM
+	// request hot path (e.g. "5s"). When omitted, the operator default
+	// (HINDSIGHT_RECALL_TIMEOUT / chart hindsight.recallTimeout) or 2s applies.
+	// +optional
+	RecallTimeout *metav1.Duration `json:"recallTimeout,omitempty"`
 	// RetainOnEveryTurn is true to retain conversation after every LLM turn.
 	// Defaults to false so memory is retained at high-signal boundaries
 	// (terminal digest, compaction, clarify Q&A, confirmed fix, handoff)
