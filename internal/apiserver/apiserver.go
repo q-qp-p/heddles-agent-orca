@@ -129,6 +129,17 @@ func (s *Server) Handler() http.Handler {
 	return requestTimeoutMiddleware(mux, internalAPIRequestTimeout)
 }
 
+// requireCallerNamespace answers 403 unless the TokenReview username is a
+// service account of namespace. The internal API is reachable from run pods in
+// every namespace, so a path namespace is only honoured for callers in it.
+func requireCallerNamespace(w http.ResponseWriter, caller, namespace string) bool {
+	if namespace != "" && callerInNamespace(caller, namespace) {
+		return true
+	}
+	http.Error(w, "forbidden", http.StatusForbidden)
+	return false
+}
+
 // handleAgentRun dispatches POST (create) and GET (status) for AgentRun resources.
 func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo
 
@@ -151,6 +162,9 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) { //noli
 		return
 	}
 	namespace := parts[0]
+	if !requireCallerNamespace(w, caller, namespace) {
+		return
+	}
 
 	switch {
 	case r.Method == http.MethodPost && len(parts) == 1:
@@ -719,13 +733,17 @@ func (s *Server) handleWorkflow(w http.ResponseWriter, r *http.Request) {
 		writeOperatorAuthFailure(w, true, nil)
 		return
 	}
-	if _, err := s.validateToken(r.Context(), token); err != nil {
+	caller, err := s.validateToken(r.Context(), token)
+	if err != nil {
 		writeOperatorAuthFailure(w, false, err)
 		return
 	}
 
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/workflow/"), "/")
 	namespace := parts[0]
+	if !requireCallerNamespace(w, caller, namespace) {
+		return
+	}
 
 	switch {
 	case r.Method == http.MethodPost && len(parts) == 1:
@@ -1053,6 +1071,9 @@ func (s *Server) handleKnowledgeBase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	namespace, name, action := parts[0], parts[1], parts[2]
+	if !requireCallerNamespace(w, username, namespace) {
+		return
+	}
 
 	// Enforce KB-managed access control: verify the calling agent is in AllowedAgents.
 	if err := s.authorizeKBAccess(r.Context(), username, namespace, name); err != nil {
