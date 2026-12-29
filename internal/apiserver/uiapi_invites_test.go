@@ -292,7 +292,7 @@ func TestInviteAPIIsScopedToActiveTenant(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET: %d", rec.Code)
 	}
-	if strings.Contains(rec.Body.String(), "inv_b") || strings.Contains(rec.Body.String(), "inv_new") {
+	if strings.Contains(rec.Body.String(), `"inv_b"`) || strings.Contains(rec.Body.String(), `"inv_new"`) {
 		t.Fatalf("GET leaked invites of other tenants: %s", rec.Body.String())
 	}
 	var list struct {

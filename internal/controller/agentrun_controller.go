@@ -205,6 +205,13 @@ func (r *AgentRunReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			return ctrl.Result{}, err
 		}
 		result := r.ensureCleanup(ctx, &run)
+		kept, err := r.deleteFinishedRunPolicies(ctx, &run)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if kept && (result.RequeueAfter == 0 || runPolicyRecheck < result.RequeueAfter) {
+			result.RequeueAfter = runPolicyRecheck
+		}
 		r.ensureTerminalMemoryDigest(ctx, &run)
 		// The archive is the last step: a failure returns an error so the reconcile
 		// is retried with backoff, and nothing else here depends on it.

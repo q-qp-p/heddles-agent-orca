@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- A finished AgentRun's NetworkPolicies are now deleted once none of their pods is running, instead of staying until the AgentRun is deleted. On upgrade the operator clears the ones left by earlier runs.
 - `TenantConfig.spec.boards.maxWakesPerBoard` now defaults to 1,000,000 (was 20) and accepts up to 2,147,483,646 (was 200). Needs the new TenantConfig CRD and operator image. A TenantConfig that already stores a value, and boards that already exist, keep their limit.
 
 ### Security
