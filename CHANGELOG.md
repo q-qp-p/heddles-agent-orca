@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- A federated tenant now also admits a user who is in a group listed in its `spec.roles`, at browser login and with bearer tokens, so one user can belong to several tenants of the same identity provider. `spec.roles.defaultRole` alone does not admit anyone. A bearer request names the tenant to act in with the `X-Orca-Tenant` header. The tenant switcher only offers, besides the current tenant, tenants of the same issuer. Check that each tenant's role lists name only groups whose members belong in it.
 - A finished AgentRun's NetworkPolicies are now deleted once none of their pods is running, instead of staying until the AgentRun is deleted. On upgrade the operator clears the ones left by earlier runs.
 - `TenantConfig.spec.boards.maxWakesPerBoard` now defaults to 1,000,000 (was 20) and accepts up to 2,147,483,646 (was 200). Needs the new TenantConfig CRD and operator image. A TenantConfig that already stores a value, and boards that already exist, keep their limit.
 

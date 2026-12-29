@@ -93,6 +93,10 @@ type TenantIdentity struct {
 	// They are mapped to Roles through the tenant's spec.roles.
 	// +optional
 	Groups []string
+	// Issuer is the OIDC issuer that vouched for UserID and Groups. Empty for
+	// callers no identity provider signed.
+	// +optional
+	Issuer string
 	// Roles are the caller's roles inside the tenant, cumulative and lowest
 	// first (see tenancy.Role). They are resolved on every request from Groups
 	// and the tenant's live TenantConfig, never read from a token, so a change to
@@ -385,7 +389,7 @@ func (a *ExternalAuth) Middleware(next http.Handler) http.Handler {
 		}
 
 		// Try agent-orca-issued JWT first (fast, local signature check).
-		if identity, err := a.validateIssuedToken(token); err == nil {
+		if identity, err := a.validateIssuedToken(token); err == nil && requestedTenantAllows(r, identity) {
 			ctx := context.WithValue(r.Context(), tenantIdentityKey, identity)
 			if !requireViewer(w, r.WithContext(ctx)) {
 				return
@@ -401,7 +405,9 @@ func (a *ExternalAuth) Middleware(next http.Handler) http.Handler {
 		// or unreachable OIDC provider or K8s API server would otherwise hold
 		// the request open until its timeout before the other method is even
 		// attempted, causing 504 Gateway Time-outs behind an ingress.
-		if identity, err := a.validateTokenParallel(r.Context(), token); err == nil {
+		want := strings.TrimSpace(r.Header.Get(requestedTenantHeader))
+		tokenCtx := context.WithValue(r.Context(), requestedTenantKey, want)
+		if identity, err := a.validateTokenParallel(tokenCtx, token); err == nil && requestedTenantAllows(r, identity) {
 			ctx := context.WithValue(r.Context(), tenantIdentityKey, identity)
 			if !requireViewer(w, r.WithContext(ctx)) {
 				return
@@ -603,6 +609,9 @@ func (a *ExternalAuth) MintSessionForIdentity(ident *TenantIdentity) (string, er
 		"groups":         ident.Groups,
 		"roles":          ident.Roles,
 	}
+	if ident.Issuer != "" {
+		claims["idp"] = ident.Issuer
+	}
 	if ident.TenantID != "" {
 		claims["tid"] = ident.TenantID
 	}
@@ -657,6 +666,7 @@ func (a *ExternalAuth) validateIssuedToken(tokenString string) (*TenantIdentity,
 	// these, leaving the fields empty.
 	userID, _ := claims["userid"].(string)
 	groups := claimStringSlice(claims["groups"])
+	idp, _ := claims["idp"].(string)
 
 	// A recreated tenant reuses the name but not the ID, so the tid claim is what
 	// ends the old tenant's sessions.
@@ -693,6 +703,7 @@ func (a *ExternalAuth) validateIssuedToken(tokenString string) (*TenantIdentity,
 		AllowedAgents: allowedAgents,
 		UserID:        userID,
 		Groups:        groups,
+		Issuer:        idp,
 	}, tc), tc), nil
 }
 
@@ -771,7 +782,7 @@ func (a *ExternalAuth) validateFederatedToken(ctx context.Context, tokenString s
 	// Search for a matching TenantConfig. A tenant with empty matchClaim/matchValue
 	// trusts any token validly signed by IssuerURL with the expected audience
 	// (issuer-only / default-allow); otherwise the configured claim must match.
-	matchedTC := a.findFederatedTenant(issuer, claims)
+	matchedTC := a.findFederatedTenantNamed(issuer, claims, requestedTenant(ctx))
 	if matchedTC == nil {
 		return nil, fmt.Errorf("no matching federated tenant for issuer %q", issuer)
 	}
@@ -811,47 +822,50 @@ func (a *ExternalAuth) validateFederatedToken(ctx context.Context, tokenString s
 		AllowedAgents: matchedTC.Spec.AllowedAgents,
 		UserID:        userID,
 		Groups:        claimStringSlice(claims[groupsClaim]),
+		Issuer:        issuer,
 	}, matchedTC), matchedTC), nil
 }
 
-// findFederatedTenant returns the federated TenantConfig whose IssuerURL matches
-// the supplied issuer and whose matchClaim/matchValue (if configured) match the
-// supplied claims. When a tenant's matchClaim is empty, issuer-only trust applies
-// (any token from that issuer is admitted). This is the shared matcher used by both
-// bearer-token validation (validateFederatedToken) and the OIDC login callback
-// (ResolveFederatedTenant, which skips re-verification since the provider already
-// verified the ID token). Caller must NOT hold a.mu.
+// findFederatedTenant returns the tenant of the supplied issuer that admits the
+// claims (see tenant_admission.go), preferring a matchClaim value, then a direct
+// member, then a listed group, then issuer-only trust. Within one of those the
+// first tenant by name wins, so the answer does not change between requests.
+// This is the shared matcher used by both bearer-token validation
+// (validateFederatedToken) and the OIDC login callback (ResolveFederatedTenant,
+// which skips re-verification since the provider already verified the ID token).
+// Caller must NOT hold a.mu.
 func (a *ExternalAuth) findFederatedTenant(issuer string, claims map[string]any) *agentorcav1alpha1.TenantConfig {
+	return a.findFederatedTenantNamed(issuer, claims, "")
+}
+
+// findFederatedTenantNamed is findFederatedTenant limited to the tenant called
+// name, or to any tenant when name is empty.
+func (a *ExternalAuth) findFederatedTenantNamed(issuer string, claims map[string]any, name string) *agentorcav1alpha1.TenantConfig {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	var claimMatch *agentorcav1alpha1.TenantConfig
-	var memberMatch *agentorcav1alpha1.TenantConfig
-	var issuerOnly *agentorcav1alpha1.TenantConfig
+	rules := []func(*agentorcav1alpha1.TenantConfig) bool{
+		func(tc *agentorcav1alpha1.TenantConfig) bool { return fedClaimMatches(tc.Spec.Federated, claims) },
+		func(tc *agentorcav1alpha1.TenantConfig) bool { return fedMemberMatches(tc, claims) },
+		func(tc *agentorcav1alpha1.TenantConfig) bool { return fedGroupsMatch(tc, claims) },
+		fedIssuerOnly,
+	}
+	matches := make([]*agentorcav1alpha1.TenantConfig, len(rules))
 	for key, tc := range a.tenantCache {
-		if !strings.HasPrefix(key, "federated:") {
+		if !strings.HasPrefix(key, "federated:") || tenantIssuer(tc) != issuer || (name != "" && tc.Name != name) {
 			continue
 		}
-		fed := tc.Spec.Federated
-		if fed == nil || fed.IssuerURL != issuer {
-			continue
-		}
-		if claimMatch == nil && fedClaimMatches(fed, claims) {
-			claimMatch = tc
-		}
-		if memberMatch == nil && fedMemberMatches(tc, claims) {
-			memberMatch = tc
-		}
-		if issuerOnly == nil && fedIssuerOnly(tc) {
-			issuerOnly = tc
+		for i, rule := range rules {
+			if rule(tc) && (matches[i] == nil || tc.Name < matches[i].Name) {
+				matches[i] = tc
+			}
 		}
 	}
-	if claimMatch != nil {
-		return claimMatch
+	for _, tc := range matches {
+		if tc != nil {
+			return tc
+		}
 	}
-	if memberMatch != nil {
-		return memberMatch
-	}
-	return issuerOnly
+	return nil
 }
 
 // fedClaimMatches reports whether the claims carry the tenant's matchClaim value.
@@ -887,12 +901,14 @@ func fedIssuerOnly(tc *agentorcav1alpha1.TenantConfig) bool {
 
 // federatedTenantAdmits reports whether a verified login with these claims is
 // admitted to tc by the same rules findFederatedTenant applies to bearer
-// tokens: the matchClaim value, a direct member, or issuer-only trust.
+// tokens: the matchClaim value, a direct member, a listed group, or
+// issuer-only trust.
 func federatedTenantAdmits(tc *agentorcav1alpha1.TenantConfig, claims map[string]any) bool {
 	if tc == nil || tc.Spec.Federated == nil {
 		return false
 	}
-	return fedClaimMatches(tc.Spec.Federated, claims) || fedMemberMatches(tc, claims) || fedIssuerOnly(tc)
+	return fedClaimMatches(tc.Spec.Federated, claims) || fedMemberMatches(tc, claims) ||
+		fedGroupsMatch(tc, claims) || fedIssuerOnly(tc)
 }
 
 // ResolveFederatedTenant resolves the federated tenant for an already-verified OIDC

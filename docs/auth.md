@@ -98,6 +98,21 @@ token and injects it on every proxied request, while `requireAuth` validates it 
 Kubernetes TokenReview (audience `agentorca/ui`). A federated/issued OIDC JWT is also
 accepted as a fallback (see below).
 
+### Who belongs to a federated tenant
+
+The browser login, bearer tokens and the tenant switcher admit a user by the
+tenant's `matchClaim` value, `spec.members`, or a group listed in `spec.roles`
+(`defaultRole` alone admits nobody). A tenant with neither `matchClaim` nor
+members trusts its whole issuer. One user can belong to several tenants of the
+same issuer:
+
+- In the UI, the tenant switcher lists them. It never crosses issuers.
+- A bearer request names one with the `X-Orca-Tenant` header. Without it the
+  operator prefers the `matchClaim` tenant, then membership, then groups.
+
+A group listed in a tenant's roles therefore grants entry to that tenant. Keep
+broad, realm-wide groups out of those lists.
+
 ### Token lifecycle
 
 1. At startup, the operator generates a cryptographically random 32-byte token encoded as URL-safe base64 (`crypto/rand`). This token lives only in memory and changes on every restart.

@@ -176,3 +176,15 @@ func AgentAllowed(allowed []string, name string) bool {
 	}
 	return slices.Contains(allowed, name)
 }
+
+// GroupListed reports whether any of the groups is named by one of the tenant's
+// roles. It is the test for belonging to the tenant: defaultRole says what a
+// caller already inside the tenant gets, so it does not count.
+func GroupListed(spec *agentorcav1alpha1.TenantRoles, groups []string) bool {
+	if spec == nil {
+		return false
+	}
+	listed := *spec
+	listed.DefaultRole = ""
+	return len(RolesFor(&listed, groups)) > 0
+}

@@ -365,7 +365,7 @@ func (s *UIServer) requireAuth(next http.Handler) http.Handler {
 			// tenant isolation.
 			if token := extractBearer(r); token != "" {
 				if s.externalAuth != nil {
-					if identity, err := s.externalAuth.ValidateToken(r.Context(), token); err == nil && identity != nil {
+					if identity, err := s.externalAuth.ValidateRequestToken(r, token); err == nil && identity != nil {
 						identity.Via = identityViaBearer
 						ctx := context.WithValue(r.Context(), tenantIdentityKey, identity)
 						if !requireViewer(w, r.WithContext(ctx)) {
@@ -395,7 +395,7 @@ func (s *UIServer) requireAuth(next http.Handler) http.Handler {
 			return
 		}
 		if s.externalAuth != nil {
-			if identity, err := s.externalAuth.ValidateToken(r.Context(), token); err == nil && identity != nil {
+			if identity, err := s.externalAuth.ValidateRequestToken(r, token); err == nil && identity != nil {
 				identity.Via = identityViaBearer
 				ctx := context.WithValue(r.Context(), tenantIdentityKey, identity)
 				if !requireViewer(w, r.WithContext(ctx)) {

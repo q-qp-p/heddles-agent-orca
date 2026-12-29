@@ -328,6 +328,7 @@ func TestTenantListAndSwitch(t *testing.T) {
 		Spec: agentorcav1alpha1.TenantConfigSpec{
 			AuthMode:          "federated",
 			AllowedNamespaces: []string{"agent-orca-system"},
+			Federated:         &agentorcav1alpha1.FederatedAuthConfig{IssuerURL: "https://idp.example.com"},
 			Roles:             &agentorcav1alpha1.TenantRoles{Admin: []string{"admins"}},
 		},
 	}
@@ -336,6 +337,7 @@ func TestTenantListAndSwitch(t *testing.T) {
 		Spec: agentorcav1alpha1.TenantConfigSpec{
 			AuthMode:          "federated",
 			AllowedNamespaces: []string{"user-alice-123456"},
+			Federated:         &agentorcav1alpha1.FederatedAuthConfig{IssuerURL: "https://idp.example.com"},
 			Members:           []agentorcav1alpha1.TenantMember{{Subject: "alice@example.com", Role: "admin"}},
 		},
 	}
@@ -344,10 +346,31 @@ func TestTenantListAndSwitch(t *testing.T) {
 		Spec: agentorcav1alpha1.TenantConfigSpec{
 			AuthMode:          "federated",
 			AllowedNamespaces: []string{"secret-tenant"},
+			Federated:         &agentorcav1alpha1.FederatedAuthConfig{IssuerURL: "https://idp.example.com"},
 			Members:           []agentorcav1alpha1.TenantMember{{Subject: "bob@example.com", Role: "admin"}},
 		},
 	}
-	s, _ := newTestInviteServer(t, tc1, tc2, tcOther)
+	// Neither another issuer's group of the same name nor a defaultRole lets a
+	// caller in from outside.
+	otherIssuer := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "elsewhere", Namespace: "elsewhere"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"elsewhere"},
+			Federated:         &agentorcav1alpha1.FederatedAuthConfig{IssuerURL: "https://other.example.com"},
+			Roles:             &agentorcav1alpha1.TenantRoles{Admin: []string{"admins"}},
+		},
+	}
+	defaultOnly := &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: "defaulted", Namespace: "defaulted"},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{"defaulted"},
+			Federated:         &agentorcav1alpha1.FederatedAuthConfig{IssuerURL: "https://idp.example.com"},
+			Roles:             &agentorcav1alpha1.TenantRoles{Admin: []string{"their-admins"}, DefaultRole: "viewer"},
+		},
+	}
+	s, _ := newTestInviteServer(t, tc1, tc2, tcOther, otherIssuer, defaultOnly)
 	handler := s.Handler()
 	caller := &TenantIdentity{
 		TenantName: "homelab",

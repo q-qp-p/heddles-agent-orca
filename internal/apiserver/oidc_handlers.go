@@ -656,6 +656,7 @@ func (h *OIDCLoginHandler) handleCallback(w http.ResponseWriter, r *http.Request
 		AllowedAgents: tc.Spec.AllowedAgents,
 		UserID:        principal.UserID,
 		Groups:        principal.Groups,
+		Issuer:        tenantIssuer(tc),
 	}, tc), tc)
 
 	signed, err := h.auth.MintSessionForIdentity(ident)

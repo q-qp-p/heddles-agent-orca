@@ -533,7 +533,8 @@ func (s *UIServer) handleInviteAccept(w http.ResponseWriter, r *http.Request) {
 				Namespaces:    tc.Spec.AllowedNamespaces,
 				AllowedAgents: tc.Spec.AllowedAgents,
 				UserID:        caller.UserID,
-				Groups:        caller.Groups,
+				Groups:        groupsFor(caller, tc),
+				Issuer:        caller.Issuer,
 			}, tc), tc)
 			if signed, err := s.externalAuth.MintSessionForIdentity(newIdent); err == nil {
 				http.SetCookie(w, &http.Cookie{
@@ -778,18 +779,19 @@ func (s *UIServer) accessibleTenantsFor(ctx context.Context, caller *TenantIdent
 		return nil, err
 	}
 	out := make([]accessibleTenant, 0, len(list.Items))
+	issuer := identityIssuer(caller, list.Items)
 	for i := range list.Items {
 		tc := &list.Items[i]
 		roles := tenancy.RolesFor(tc.Spec.Roles, caller.Groups)
-		if r, ok := tenancy.MemberRoleFor(tc.Spec.Members, caller.UserID); ok {
-			roles = tenancy.MergeRoles(roles, r.Expand())
+		memberRole, isMember := tenancy.MemberRoleFor(tc.Spec.Members, caller.UserID)
+		if isMember {
+			roles = tenancy.MergeRoles(roles, memberRole.Expand())
 		}
-		// Require either active tenant match, explicit member match, or non-empty group role
-		// when spec.roles is configured.
-		_, isMember := tenancy.MemberRoleFor(tc.Spec.Members, caller.UserID)
-		isCurrent := tc.Name == caller.TenantName
-		hasGroupRole := tc.Spec.Roles != nil && len(roles) > 0
-		if !isCurrent && !isMember && !hasGroupRole {
+		// The current tenant, or another of the same issuer that lists the
+		// caller as a member or names one of their groups in a role.
+		sameIssuer := issuer != "" && tenantIssuer(tc) == issuer
+		belongs := sameIssuer && (isMember || tenancy.GroupListed(tc.Spec.Roles, caller.Groups))
+		if tc.Name != caller.TenantName && !belongs {
 			continue
 		}
 		topRole := string(tenancy.RoleViewer)
@@ -874,6 +876,12 @@ func (s *UIServer) handleSwitchTenant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.externalAuth != nil && s.oidcLogin != nil {
+		var all agentorcav1alpha1.TenantConfigList
+		if err := s.crdClient.List(r.Context(), &all); err != nil {
+			jsonError(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		issuer := identityIssuer(caller, all.Items)
 		newIdent := s.externalAuth.withRoles(attachQuotaFields(&TenantIdentity{
 			TenantID:      tc.Status.TenantID,
 			TenantName:    tc.Name,
@@ -882,6 +890,7 @@ func (s *UIServer) handleSwitchTenant(w http.ResponseWriter, r *http.Request) {
 			AllowedAgents: tc.Spec.AllowedAgents,
 			UserID:        caller.UserID,
 			Groups:        caller.Groups,
+			Issuer:        issuer,
 		}, tc), tc)
 		signed, err := s.externalAuth.MintSessionForIdentity(newIdent)
 		if err != nil {
@@ -898,4 +907,13 @@ func (s *UIServer) handleSwitchTenant(w http.ResponseWriter, r *http.Request) {
 		"tenant":    tc.Name,
 		"namespace": firstNamespace(tc.Spec.AllowedNamespaces),
 	})
+}
+
+// groupsFor is the caller's groups as they apply to tc: another issuer's group
+// names mean nothing there.
+func groupsFor(caller *TenantIdentity, tc *agentorcav1alpha1.TenantConfig) []string {
+	if caller.Issuer != "" && tenantIssuer(tc) != caller.Issuer {
+		return nil
+	}
+	return caller.Groups
 }
