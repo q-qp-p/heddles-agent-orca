@@ -2366,6 +2366,10 @@ func (s *UIServer) handleListWorkflows(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *UIServer) handleGetWorkflow(w http.ResponseWriter, r *http.Request) {
+	if ns, name, ok := parseWorkflowProposalPath(r.URL.Path); ok {
+		s.handleApproveWorkflowProposal(w, r, ns, name)
+		return
+	}
 	if ns, name, step, ok := parseWorkflowRetryPath(r.URL.Path); ok {
 		s.handleRetryWorkflowStep(w, r, ns, name, step)
 		return

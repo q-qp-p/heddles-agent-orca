@@ -752,8 +752,6 @@ func (s *Server) handleWorkflow(w http.ResponseWriter, r *http.Request) {
 		s.listAgentWorkflows(w, r, namespace)
 	case r.Method == http.MethodGet && len(parts) == 2:
 		s.getAgentWorkflow(w, r, namespace, parts[1])
-	case r.Method == http.MethodPost && len(parts) == 3 && parts[2] == "approve-proposal":
-		s.approveWorkflowProposal(w, r, namespace, parts[1])
 	default:
 		http.Error(w, "not found", http.StatusNotFound)
 	}
@@ -993,63 +991,6 @@ func (s *Server) proposeWorkflowStep(w http.ResponseWriter, r *http.Request, nam
 		"workflow", workflowName, "step", proposedStep.Name, "agent", proposal.AgentRef)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"approved": true, "stepName": proposedStep.Name})
-}
-
-// approveWorkflowProposal handles POST /workflow/{namespace}/{name}/approve-proposal.
-// A human calls this via the UI to approve or reject a pending proposal.
-func (s *Server) approveWorkflowProposal(w http.ResponseWriter, r *http.Request, namespace, workflowName string) {
-	var req struct {
-		ProposalIndex int  `json:"proposalIndex"`
-		Approved      bool `json:"approved"`
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		http.Error(w, "reading body", http.StatusBadRequest)
-		return
-	}
-	if err := json.Unmarshal(body, &req); err != nil {
-		http.Error(w, fmt.Sprintf("invalid JSON: %v", err), http.StatusBadRequest)
-		return
-	}
-
-	var wf agentorcav1alpha1.AgentWorkflow
-	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Name: workflowName, Namespace: namespace}, &wf); err != nil {
-		http.Error(w, fmt.Sprintf("getting AgentWorkflow: %v", err), http.StatusNotFound)
-		return
-	}
-
-	if req.ProposalIndex < 0 || req.ProposalIndex >= len(wf.Status.ProposalLog) {
-		http.Error(w, "invalid proposalIndex", http.StatusBadRequest)
-		return
-	}
-	proposal := &wf.Status.ProposalLog[req.ProposalIndex]
-	if !proposal.PendingHumanApproval {
-		http.Error(w, "proposal is not pending human approval", http.StatusBadRequest)
-		return
-	}
-
-	proposal.PendingHumanApproval = false
-	proposal.Approved = req.Approved
-	if req.Approved {
-		proposal.Reason = "approved by human"
-		wf.Status.DynamicSteps = append(wf.Status.DynamicSteps, proposal.ProposedStep)
-		wf.Status.DynamicStepStatuses = append(wf.Status.DynamicStepStatuses, agentorcav1alpha1.WorkflowStepStatus{
-			Name:   proposal.ProposedStep.Name,
-			Phase:  agentorcav1alpha1.WorkflowStepPhasePending,
-			Source: "dynamic",
-		})
-	} else {
-		proposal.Reason = "rejected by human"
-	}
-
-	if err := s.crdClient.Status().Update(r.Context(), &wf); err != nil {
-		http.Error(w, fmt.Sprintf("updating workflow status: %v", err), http.StatusInternalServerError)
-		return
-	}
-
-	slog.Info("workflow proposal human decision", "workflow", workflowName,
-		"step", proposal.ProposedStep.Name, "approved", req.Approved)
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleKnowledgeBase dispatches requests under /knowledgebase/{namespace}/{name}/...
