@@ -365,6 +365,12 @@ type AgentRunStatus struct {
 	// +optional
 	HarnessLinesSeen int `json:"harnessLinesSeen,omitempty"`
 
+	// HarnessOutputOffset is the byte offset already read from a detached
+	// sandbox job's output file (board and workflow sandboxes); the next poll
+	// continues incrementally from this offset.
+	// +optional
+	HarnessOutputOffset int64 `json:"harnessOutputOffset,omitempty"`
+
 	// HarnessSessionID is the session/conversation/thread identifier reported by
 	// a coding-agent CLI harness (claude-code session_id, agy conversation_id,
 	// codex thread_id) so subsequent wakes can resume the harness session.

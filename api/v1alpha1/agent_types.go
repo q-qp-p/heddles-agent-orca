@@ -382,12 +382,33 @@ type AgentRuntime struct {
 	// claude-code expects the CLI run with --output-format stream-json
 	// --verbose. agy (the Antigravity CLI) expects `agy -p` run with
 	// --output-format stream-json, or json for the answer only. codex expects
-	// `codex exec --json`. The run's output is the CLI's answer; the steps are
-	// in the trace. Requires runtime.sandbox.
+	// `codex exec --json`. auto sniffs the stream format at runtime (useful for
+	// dual-harness wrappers that may fall back between CLIs). The run's output
+	// is the CLI's answer; the steps are in the trace. Requires runtime.sandbox.
 	// See docs/claude-code-subscription.md and docs/agy-cli.md.
-	// +kubebuilder:validation:Enum=claude-code;agy;codex
+	// +kubebuilder:validation:Enum=claude-code;agy;codex;auto
 	// +optional
 	Harness string `json:"harness,omitempty"`
+
+	// Telemetry configures optional capture policies for harness traces
+	// (such as whether model thinking text is withheld or summarized).
+	// +optional
+	Telemetry *RuntimeTelemetrySpec `json:"telemetry,omitempty"`
+}
+
+// RuntimeTelemetrySpec controls what extra telemetry is captured from a
+// coding-agent CLI harness.
+type RuntimeTelemetrySpec struct {
+	// Thinking controls how model thinking/reasoning blocks are captured in
+	// harness traces:
+	// - "tokens_only" (default): emit thinking steps with token counts and
+	//   metadata only; omit raw reasoning text.
+	// - "summary": persist redacted, truncated reasoning text.
+	// - "off": do not emit thinking trace events.
+	// +kubebuilder:validation:Enum=off;tokens_only;summary
+	// +kubebuilder:default=tokens_only
+	// +optional
+	Thinking string `json:"thinking,omitempty"`
 }
 
 // SandboxProvider names a sandbox runtime implementation.

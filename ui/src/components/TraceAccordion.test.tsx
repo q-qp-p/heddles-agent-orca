@@ -167,6 +167,56 @@ describe('TraceAccordion', () => {
     expect(screen.getByText('runs Bash')).toBeInTheDocument()
   })
 
+  it('includes harness tools, MCP calls, thinking, and hindsight in their filters', async () => {
+    const user = userEvent.setup()
+    render(
+      <TraceAccordion
+        entries={[
+          entry(0, { type: 'harness', kind: 'thinking', thinkingTokens: 55, thinkingRedacted: true, durationMs: 2800 }),
+          entry(1, { type: 'harness', kind: 'thinking', thinkingTokens: 42, text: 'checking PR status' }),
+          entry(2, { type: 'harness', kind: 'tool_use', category: 'mcp', mcp: { server: 'github', tool: 'github_list_prs' }, tool: 'mcp__github__github_list_prs', input: '{"repo":"heddles/agent-orca"}' }),
+          entry(3, { type: 'harness', kind: 'tool_result', category: 'mcp', mcp: { server: 'github', tool: 'github_list_prs' }, text: '[]', durationMs: 120 }),
+          entry(4, { type: 'harness', kind: 'tool_use', category: 'builtin', tool: 'Bash', input: '{"command":"ls"}' }),
+          entry(5, { type: 'hindsight', op: 'recall', bankID: 'agent-1' }),
+          entry(6, { type: STREAM_EVENT_TYPE.modelSelected, model: 'm', reason: 'r', confidence: 0.5 }),
+        ]}
+      />,
+    )
+    await openAccordion()
+
+    // Tokens-only thinking row shows token count and tokens-only indicator; summary thinking is collapsible.
+    expect(screen.getByText(/55 tokens · 2\.8s/)).toBeInTheDocument()
+    expect(screen.getByText(/tokens only/)).toBeInTheDocument()
+    expect(screen.queryByText('checking PR status')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /expand thinking/i }))
+    expect(screen.getByText('checking PR status')).toBeInTheDocument()
+
+    // MCP chip is rendered on MCP harness calls.
+    expect(screen.getAllByText('mcp · github').length).toBe(2)
+    expect(screen.getByText('runs github_list_prs')).toBeInTheDocument()
+
+    // Tools filter includes harness tool_use and tool_result.
+    await user.click(screen.getByRole('button', { name: 'Tools' }))
+    expect(screen.getByText('runs Bash')).toBeInTheDocument()
+    expect(screen.getByText('runs github_list_prs')).toBeInTheDocument()
+    expect(screen.queryByText(/routed/)).not.toBeInTheDocument()
+
+    // MCP filter includes harness MCP calls/results and excludes builtin Bash.
+    await user.click(screen.getByRole('button', { name: 'MCP' }))
+    expect(screen.getByText('runs github_list_prs')).toBeInTheDocument()
+    expect(screen.queryByText('runs Bash')).not.toBeInTheDocument()
+
+    // Thinking filter includes harness thinking steps.
+    await user.click(screen.getByRole('button', { name: 'Thinking' }))
+    expect(screen.getByText(/55 tokens/)).toBeInTheDocument()
+    expect(screen.queryByText('runs github_list_prs')).not.toBeInTheDocument()
+
+    // RAG filter includes hindsight memory events.
+    await user.click(screen.getByRole('button', { name: 'RAG' }))
+    expect(screen.getByText(/recalled relevant memories/)).toBeInTheDocument()
+    expect(screen.queryByText(/55 tokens/)).not.toBeInTheDocument()
+  })
+
   it('shows a harness step at the time the CLI reported, not when it was polled', async () => {
     render(
       <TraceAccordion

@@ -2442,7 +2442,7 @@ func (r *Router) emitTraceEvent(eventJSON string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	// The one place trace events are stored: no credential may be written (internal/redact).
-	if err := r.store.SaveTraceEvent(ctx, key, redact.String(eventJSON)); err != nil {
+	if err := r.store.SaveTraceEvent(ctx, key, redact.TraceEvent(eventJSON)); err != nil {
 		slog.Warn("failed to save trace event", "err", err)
 	}
 }
@@ -2453,7 +2453,7 @@ func (r *Router) emitTraceEventSSE(eventJSON string) {
 	if r.tokens == nil {
 		return
 	}
-	r.tokens.Send("\x00" + eventJSON)
+	r.tokens.Send("\x00" + redact.TraceEvent(eventJSON))
 }
 
 // emitTraceEventBoth emits a trace event to both Redis token stream and SSE subscribers.
@@ -3062,7 +3062,7 @@ func (r *Router) announceClarify(question string) error {
 		// The `clarify` trace event is terminal (state.IsTerminalTraceEventJSON);
 		// TailTokens closes the UI SSE after it. No empty-token "done sentinel"
 		// is written — completion follows the schema, not a magic token.
-		_ = r.store.SaveTraceEvent(context.Background(), tokenStreamKey, string(clarifyEvent))
+		_ = r.store.SaveTraceEvent(context.Background(), tokenStreamKey, redact.TraceEvent(string(clarifyEvent)))
 	}
 
 	return nil
@@ -3249,7 +3249,7 @@ func (r *Router) executeDone(ctx context.Context, args string) string {
 		// TailTokens closes the UI SSE after yielding it. No empty-token "done
 		// sentinel" is written — completion follows the OpenAI/CRD schema, not a
 		// magic token that could fire mid-loop.
-		_ = r.store.SaveTraceEvent(context.Background(), tokenStreamKey, string(doneEvent))
+		_ = r.store.SaveTraceEvent(context.Background(), tokenStreamKey, redact.TraceEvent(string(doneEvent)))
 	}
 
 	r.mu.Lock()
@@ -3309,7 +3309,7 @@ func (r *Router) executeFail(ctx context.Context, args string) string {
 		failEvent, _ := json.Marshal(map[string]string{"type": "fail", "reason": p.Reason})
 		// The `fail` trace event is terminal; TailTokens closes the UI SSE after it.
 		// No empty-token "done sentinel" is written — completion follows the schema.
-		_ = r.store.SaveTraceEvent(context.Background(), tokenStreamKey, string(failEvent))
+		_ = r.store.SaveTraceEvent(context.Background(), tokenStreamKey, redact.TraceEvent(string(failEvent)))
 	}
 
 	r.mu.Lock()
@@ -3633,7 +3633,7 @@ func (r *Router) executeEmitEvent(ctx context.Context, args string) string {
 			"eventType": p.EventType,
 			"message":   p.Message,
 		})
-		_ = r.store.SaveTraceEvent(context.Background(), tokenStreamKey, string(traceEvent))
+		_ = r.store.SaveTraceEvent(context.Background(), tokenStreamKey, redact.TraceEvent(string(traceEvent)))
 	}
 
 	slog.Info("agent event emitted", "run", r.cfg.RunName, "eventType", p.EventType)

@@ -30,6 +30,7 @@ import (
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/openshell"
+	"github.com/heddles/agent-orca/internal/redact"
 )
 
 // traceEventTypeEgress is the trace event for a sandbox network decision.
@@ -92,7 +93,7 @@ func (r *AgentRunReconciler) recordSandboxDecisions(ctx context.Context, run *ag
 		if err != nil {
 			continue
 		}
-		if err := r.stateFor(run).SaveTraceEvent(ctx, key, string(ev)); err != nil {
+		if err := r.stateFor(run).SaveTraceEvent(ctx, key, redact.TraceEvent(string(ev))); err != nil {
 			logger.Error(err, "recording a sandbox decision in the trace", "sandbox", sb.Name)
 			break
 		}

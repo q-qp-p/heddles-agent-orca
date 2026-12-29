@@ -81,6 +81,9 @@ type AgentRunReconciler struct {
 	// whose status watermark is behind a patch another reconcile just made; this
 	// keeps it from recording those lines again. Entries are a few bytes.
 	harnessRecorded sync.Map
+	// harnessJobState holds per-run byte-offset watermarks and cross-chunk
+	// parser state for detached board and workflow sandbox jobs.
+	harnessJobState sync.Map
 	Scheme          *runtime.Scheme
 	Recorder        record.EventRecorder
 	K8s             kubernetes.Interface

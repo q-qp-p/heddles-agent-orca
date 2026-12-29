@@ -17,11 +17,12 @@ limitations under the License.
 package openshell
 
 // The Claude Code CLI run with --output-format stream-json --verbose prints one
-// JSON object per line: a system init, assistant messages (text and tool_use
-// blocks), user messages (tool_result blocks), rate_limit_event lines and a
-// final result. The sandbox supervisor sees only network connections, so this
-// stream is where a harness run shows what the agent did: its tool calls, their
-// results, its token usage and how much of the subscription it has used.
+// JSON object per line: a system init, assistant messages (thinking, text and
+// tool_use blocks), user messages (tool_result blocks), rate_limit_event lines
+// and a final result. The sandbox supervisor sees only network connections, so
+// this stream is where a harness run shows what the agent did: its reasoning,
+// its tool and MCP calls, their results, its token usage and how much of the
+// subscription it has used.
 
 import (
 	"encoding/json"
@@ -38,19 +39,34 @@ const HarnessClaudeCode = "claude-code"
 const (
 	HarnessInit      = "init"
 	HarnessMessage   = "message"
+	HarnessThinking  = "thinking"
 	HarnessToolUse   = "tool_use"
 	HarnessToolRes   = "tool_result"
 	HarnessResult    = "result"
 	HarnessRateLimit = "rate_limit"
 )
 
+// Harness tool categories.
+const (
+	HarnessCategoryBuiltin  = "builtin"
+	HarnessCategoryMCP      = "mcp"
+	HarnessCategorySubagent = "subagent"
+)
+
 // maxHarnessText bounds the text, tool input and tool result kept per event.
 const maxHarnessText = 2000
+
+// HarnessMCP identifies the MCP server and tool invoked by a harness tool step.
+type HarnessMCP struct {
+	Server string `json:"server"`
+	Tool   string `json:"tool"`
+}
 
 // HarnessUsage is a run's token usage as the CLI reports it.
 type HarnessUsage struct {
 	InputTokens         int64 `json:"inputTokens"`
 	OutputTokens        int64 `json:"outputTokens"`
+	ThinkingTokens      int64 `json:"thinkingTokens,omitempty"`
 	CacheReadTokens     int64 `json:"cacheReadTokens,omitempty"`
 	CacheCreationTokens int64 `json:"cacheCreationTokens,omitempty"`
 }
@@ -60,19 +76,29 @@ type HarnessEvent struct {
 	// Time is when the CLI reported the step. A step the CLI does not timestamp takes
 	// its neighbour's time; Time is nil only when no step in the read has one.
 	Time *time.Time `json:"time,omitempty"`
-	Kind string     `json:"kind"`
+	// Harness is the resolved CLI harness that emitted this event (claude-code, agy, codex).
+	Harness string `json:"harness,omitempty"`
+	Kind    string `json:"kind"`
+	// Category classifies tool_use / tool_result events: "mcp", "builtin", or "subagent".
+	Category string `json:"category,omitempty"`
+	// MCP identifies the server and tool when Category is "mcp".
+	MCP *HarnessMCP `json:"mcp,omitempty"`
 	// Model is the model that answered (init, result).
 	Model string `json:"model,omitempty"`
 	// Tool and ToolUseID identify a tool call; a tool_result carries the ID of
 	// the call it answers.
-	Tool      string `json:"tool,omitempty"`
-	ToolUseID string `json:"toolUseId,omitempty"`
+	Tool            string `json:"tool,omitempty"`
+	ToolUseID       string `json:"toolUseId,omitempty"`
+	ParentToolUseID string `json:"parentToolUseId,omitempty"`
 	// Input is the tool call's input as compact JSON, truncated.
 	Input string `json:"input,omitempty"`
-	// Text is a message, a tool result or the final result, truncated.
+	// Text is a message, thinking summary (when enabled), tool result, or final result, truncated.
 	Text    string `json:"text,omitempty"`
 	IsError bool   `json:"isError,omitempty"`
-	// Result events only.
+	// ThinkingTokens and ThinkingRedacted describe thinking steps.
+	ThinkingTokens   int64 `json:"thinkingTokens,omitempty"`
+	ThinkingRedacted bool  `json:"thinkingRedacted,omitempty"`
+	// Result (and timed tool/thinking) events.
 	Turns      int           `json:"turns,omitempty"`
 	DurationMS int64         `json:"durationMs,omitempty"`
 	CostUSD    float64       `json:"costUsd,omitempty"` // list-price equivalent, not what a subscription bills
@@ -84,12 +110,14 @@ type HarnessEvent struct {
 }
 
 type streamLine struct {
-	Type      string    `json:"type"`
-	Subtype   string    `json:"subtype"`
-	Model     string    `json:"model"`
-	Timestamp time.Time `json:"timestamp"`
-	Message   struct {
+	Type            string    `json:"type"`
+	Subtype         string    `json:"subtype"`
+	Model           string    `json:"model"`
+	ParentToolUseID string    `json:"parent_tool_use_id"`
+	Timestamp       time.Time `json:"timestamp"`
+	Message         struct {
 		Content json.RawMessage `json:"content"`
+		Usage   *streamUsage    `json:"usage"`
 	} `json:"message"`
 	// result
 	IsError      bool                       `json:"is_error"`
@@ -112,6 +140,7 @@ type streamLine struct {
 type streamUsage struct {
 	InputTokens         int64 `json:"input_tokens"`
 	OutputTokens        int64 `json:"output_tokens"`
+	ThinkingTokens      int64 `json:"thinking_tokens"`
 	CacheReadTokens     int64 `json:"cache_read_input_tokens"`
 	CacheCreationTokens int64 `json:"cache_creation_input_tokens"`
 }
@@ -119,6 +148,7 @@ type streamUsage struct {
 type contentBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
 	Name      string          `json:"name"`
 	ID        string          `json:"id"`
 	Input     json.RawMessage `json:"input"`
@@ -128,12 +158,24 @@ type contentBlock struct {
 }
 
 // ParseClaudeStream reads the harness events in logs after the first skip
-// lines. It returns the events and the number of lines consumed, which the
-// caller passes as skip next time so each line is read once. Lines that are not
-// JSON objects (stderr, warnings) are consumed and ignored. A last line
-// without its newline may be half written, so it is left for the next read
-// unless it already parses.
+// lines using default options (ThinkingTokensOnly).
 func ParseClaudeStream(logs string, skip int) (events []HarnessEvent, consumed int) {
+	return ParseClaudeStreamWithOptions(logs, skip, HarnessParseOptions{}, nil)
+}
+
+// ParseClaudeStreamWithOptions reads the harness events in logs after the first
+// skip lines. Tool metadata from earlier lines is still tracked so tool_result
+// blocks after skip inherit tool name and MCP attribution.
+func ParseClaudeStreamWithOptions(logs string, skip int, opts HarnessParseOptions, state *HarnessStreamState) (events []HarnessEvent, consumed int) {
+	thinkingMode := NormalizeThinkingMode(opts.ThinkingMode)
+	toolMeta := map[string]HarnessToolMeta{}
+	if state != nil {
+		if state.ToolMeta == nil {
+			state.ToolMeta = map[string]HarnessToolMeta{}
+		}
+		toolMeta = state.ToolMeta
+	}
+
 	lines := strings.Split(logs, "\n")
 	for i, raw := range lines {
 		last := i == len(lines)-1
@@ -147,10 +189,13 @@ func ParseClaudeStream(logs string, skip int) (events []HarnessEvent, consumed i
 			break // possibly incomplete
 		}
 		consumed = i + 1
-		if i < skip || err != nil {
+		if err != nil {
 			continue
 		}
-		events = append(events, eventsOf(&l)...)
+		evs := eventsOf(&l, thinkingMode, toolMeta)
+		if i >= skip {
+			events = append(events, evs...)
+		}
 	}
 	if consumed < skip {
 		consumed = skip
@@ -184,21 +229,27 @@ func fillNeighbourTimes(events []HarnessEvent) {
 	}
 }
 
-func eventsOf(l *streamLine) []HarnessEvent {
+func eventsOf(l *streamLine, thinkingMode string, toolMeta map[string]HarnessToolMeta) []HarnessEvent {
 	switch l.Type {
 	case "system":
 		if l.Subtype == "init" {
-			return []HarnessEvent{{Kind: HarnessInit, Model: l.Model}}
+			return []HarnessEvent{{Harness: HarnessClaudeCode, Kind: HarnessInit, Model: l.Model}}
 		}
 	case "assistant", "user":
-		return blockEvents(l)
+		return blockEvents(l, thinkingMode, toolMeta)
 	case "result":
 		ev := HarnessEvent{
-			Kind: HarnessResult, Text: truncateText(l.Result), IsError: l.IsError,
+			Harness: HarnessClaudeCode, Kind: HarnessResult, Text: truncateText(l.Result), IsError: l.IsError,
 			Turns: l.NumTurns, DurationMS: l.DurationMS, CostUSD: l.TotalCostUSD,
 		}
 		if u := l.Usage; u != nil {
-			ev.Usage = &HarnessUsage{u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens}
+			ev.Usage = &HarnessUsage{
+				InputTokens:         u.InputTokens,
+				OutputTokens:        u.OutputTokens,
+				ThinkingTokens:      u.ThinkingTokens,
+				CacheReadTokens:     u.CacheReadTokens,
+				CacheCreationTokens: u.CacheCreationTokens,
+			}
 		}
 		models := make([]string, 0, len(l.ModelUsage))
 		for m := range l.ModelUsage {
@@ -211,7 +262,7 @@ func eventsOf(l *streamLine) []HarnessEvent {
 		return []HarnessEvent{ev}
 	case "rate_limit_event":
 		if rl := l.RateLimit; rl != nil {
-			ev := HarnessEvent{Kind: HarnessRateLimit, Status: rl.Status, Utilization: map[string]float64{}}
+			ev := HarnessEvent{Harness: HarnessClaudeCode, Kind: HarnessRateLimit, Status: rl.Status, Utilization: map[string]float64{}}
 			for w, v := range rl.Windows {
 				ev.Utilization[w] = v.Utilization
 			}
@@ -221,36 +272,97 @@ func eventsOf(l *streamLine) []HarnessEvent {
 	return nil
 }
 
-func blockEvents(l *streamLine) []HarnessEvent {
+func blockEvents(l *streamLine, thinkingMode string, toolMeta map[string]HarnessToolMeta) []HarnessEvent {
 	var blocks []contentBlock
 	if json.Unmarshal(l.Message.Content, &blocks) != nil {
 		return nil // a plain-string user prompt
 	}
+	var msgThinkingTokens int64
+	if l.Message.Usage != nil {
+		msgThinkingTokens = l.Message.Usage.ThinkingTokens
+	}
 	var out []HarnessEvent
 	for _, b := range blocks {
-		ev := HarnessEvent{}
+		ev := HarnessEvent{Harness: HarnessClaudeCode, ParentToolUseID: l.ParentToolUseID}
 		if !l.Timestamp.IsZero() {
 			t := l.Timestamp
 			ev.Time = &t
 		}
 		switch b.Type {
+		case "thinking":
+			if thinkingMode == ThinkingOff {
+				continue
+			}
+			rawThinking := b.Thinking
+			if rawThinking == "" {
+				rawThinking = b.Text
+			}
+			if strings.TrimSpace(rawThinking) == "" && msgThinkingTokens == 0 {
+				continue
+			}
+			ev.Kind = HarnessThinking
+			ev.ThinkingTokens = msgThinkingTokens
+			if thinkingMode == ThinkingSummary {
+				ev.Text = truncateText(rawThinking)
+			} else {
+				ev.ThinkingRedacted = true
+			}
 		case "text":
 			if strings.TrimSpace(b.Text) == "" {
 				continue
 			}
 			ev.Kind, ev.Text = HarnessMessage, truncateText(b.Text)
 		case "tool_use":
+			mcp := parseClaudeMCPTool(b.Name)
+			cat := classifyToolCategory(b.Name, mcp)
 			ev.Kind, ev.Tool, ev.ToolUseID = HarnessToolUse, b.Name, b.ID
+			ev.Category, ev.MCP = cat, mcp
 			ev.Input = truncateText(compactJSON(b.Input))
+			if b.ID != "" {
+				toolMeta[b.ID] = HarnessToolMeta{Tool: b.Name, Category: cat, MCP: mcp}
+			}
 		case "tool_result":
 			ev.Kind, ev.ToolUseID, ev.IsError = HarnessToolRes, b.ToolUseID, b.IsError
 			ev.Text = truncateText(resultText(b.Content))
+			if meta, ok := toolMeta[b.ToolUseID]; ok {
+				ev.Tool = meta.Tool
+				ev.Category = meta.Category
+				if meta.MCP != nil {
+					cp := *meta.MCP
+					ev.MCP = &cp
+				}
+			}
 		default:
 			continue
 		}
 		out = append(out, ev)
 	}
 	return out
+}
+
+// parseClaudeMCPTool splits Claude Code's `mcp__<server>__<tool>` convention.
+func parseClaudeMCPTool(name string) *HarnessMCP {
+	rest, ok := strings.CutPrefix(name, "mcp__")
+	if !ok {
+		return nil
+	}
+	server, tool, ok := strings.Cut(rest, "__")
+	if !ok || server == "" || tool == "" {
+		return nil
+	}
+	return &HarnessMCP{Server: server, Tool: tool}
+}
+
+func classifyToolCategory(name string, mcp *HarnessMCP) string {
+	if mcp != nil {
+		return HarnessCategoryMCP
+	}
+	switch name {
+	case "Task", "Agent", "invoke_subagent", "Subagent":
+		return HarnessCategorySubagent
+	default:
+		return HarnessCategoryBuiltin
+	}
 }
 
 // resultText flattens a tool result, which is a string or a list of blocks.

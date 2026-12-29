@@ -164,21 +164,36 @@ func (r *AgentRunReconciler) checkWorkflowAgentProgress(ctx context.Context, run
 		return r.handlePodFailure(ctx, run, agent, reason)
 	}
 
-	st, err := openshell.PollJob(ctx, r.Sandboxes, ref.Name, openshell.WorkflowJobName(run.Namespace, run.Name))
+	jobID := openshell.WorkflowJobName(run.Namespace, run.Name)
+	st, err := openshell.PollJob(ctx, r.Sandboxes, ref.Name, jobID)
 	if err != nil {
 		logger.Error(err, "polling workflow agent job", "sandbox", ref.Name)
 		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 	}
+	r.recordHarnessJobEvents(ctx, run, agent, ref.Name, jobID, st.Phase != openshell.JobRunning)
 	switch st.Phase {
 	case openshell.JobRunning:
 		return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 	case openshell.JobExited:
 		if st.ExitCode == 0 {
-			return r.handleRunSuccess(ctx, run, func(context.Context) string { return st.Output })
+			return r.handleRunSuccess(ctx, run, func(context.Context) string {
+				if h := agent.Spec.Runtime.Harness; h != "" {
+					if text, _, ok := openshell.HarnessAnswer(h, st.Output); ok {
+						return text
+					}
+				}
+				return st.Output
+			})
+		}
+		out := st.Output
+		if h := agent.Spec.Runtime.Harness; h != "" {
+			if text, _, ok := openshell.HarnessAnswer(h, out); ok && text != "" {
+				out = text
+			}
 		}
 		reason := fmt.Sprintf("agent exited with code %d", st.ExitCode)
-		if out := strings.TrimSpace(st.Output); out != "" {
-			reason += "\n[agent] " + truncate(lastLines(out, 10), 1024)
+		if trimmed := strings.TrimSpace(out); trimmed != "" {
+			reason += "\n[agent] " + truncate(lastLines(trimmed, 10), 1024)
 		}
 		return r.handlePodFailure(ctx, run, agent, reason)
 	case openshell.JobLost:

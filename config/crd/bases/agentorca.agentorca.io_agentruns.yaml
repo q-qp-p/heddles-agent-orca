@@ -463,6 +463,13 @@ spec:
                   HarnessLinesSeen is how many lines of the harness's output stream have
                   been copied into the run's trace; the next read continues after them.
                 type: integer
+              harnessOutputOffset:
+                description: |-
+                  HarnessOutputOffset is the byte offset already read from a detached
+                  sandbox job's output file (board and workflow sandboxes); the next poll
+                  continues incrementally from this offset.
+                format: int64
+                type: integer
               harnessSessionID:
                 description: |-
                   HarnessSessionID is the session/conversation/thread identifier reported by

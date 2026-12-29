@@ -26,7 +26,10 @@ import (
 )
 
 // HarnessCodex names the Codex CLI harness (`codex exec --json`).
-const HarnessCodex = "codex"
+const (
+	HarnessCodex            = "codex"
+	codexEventItemCompleted = "item.completed"
+)
 
 // Environment the operator sets for board-capable sandboxes. The credential is
 // never among them: AGENTORCA_ROUTER_TOKEN is an OpenShell placeholder that the
@@ -139,7 +142,8 @@ fi
 // (claude-code session_id, agy conversation_id, codex thread_id), or "". The
 // operator stores it so the next wake can resume the same conversation.
 func HarnessSessionID(harness, logs string) string {
-	key := map[string]string{HarnessClaudeCode: "session_id", HarnessAgy: "conversation_id", HarnessCodex: "thread_id"}[harness]
+	resolved := ResolveHarness(harness, logs)
+	key := map[string]string{HarnessClaudeCode: "session_id", HarnessAgy: "conversation_id", HarnessCodex: "thread_id"}[resolved]
 	if key == "" {
 		return ""
 	}
@@ -215,13 +219,13 @@ func ParseCodexStream(logs string, skip int) (events []HarnessEvent, consumed in
 		}
 		switch {
 		case l.Type == "thread.started":
-			events = append(events, HarnessEvent{Kind: HarnessInit})
-		case l.Type == "item.completed" && l.Item != nil && l.Item.Type == "agent_message":
-			events = append(events, HarnessEvent{Kind: HarnessMessage, Text: truncateText(l.Item.Text)})
-		case l.Type == "item.completed" && l.Item != nil && l.Item.Type == "command_execution":
-			events = append(events, HarnessEvent{Kind: HarnessToolUse, Tool: "command", ToolUseID: l.Item.ID, Input: truncateText(l.Item.Command)})
+			events = append(events, HarnessEvent{Harness: HarnessCodex, Kind: HarnessInit})
+		case l.Type == codexEventItemCompleted && l.Item != nil && l.Item.Type == "agent_message":
+			events = append(events, HarnessEvent{Harness: HarnessCodex, Kind: HarnessMessage, Text: truncateText(l.Item.Text)})
+		case l.Type == codexEventItemCompleted && l.Item != nil && l.Item.Type == "command_execution":
+			events = append(events, HarnessEvent{Harness: HarnessCodex, Kind: HarnessToolUse, Category: HarnessCategoryBuiltin, Tool: "command", ToolUseID: l.Item.ID, Input: truncateText(l.Item.Command)})
 		case l.Type == "turn.completed":
-			ev := HarnessEvent{Kind: HarnessResult}
+			ev := HarnessEvent{Harness: HarnessCodex, Kind: HarnessResult}
 			if u := l.Usage; u != nil {
 				ev.Usage = &HarnessUsage{InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CacheReadTokens: u.CachedTokens}
 			}

@@ -562,11 +562,13 @@ func (r *AgentRunReconciler) checkBoardSandboxProgress(ctx context.Context, run 
 		return r.handlePodFailure(ctx, run, agent, reason)
 	}
 
-	st, err := openshell.PollJob(ctx, r.Sandboxes, sbName, openshell.WorkflowJobName(run.Namespace, run.Name))
+	jobID := openshell.WorkflowJobName(run.Namespace, run.Name)
+	st, err := openshell.PollJob(ctx, r.Sandboxes, sbName, jobID)
 	if err != nil {
 		logger.Error(err, "polling board wake job", "sandbox", sbName)
 		return ctrl.Result{RequeueAfter: 15 * time.Second}, nil
 	}
+	r.recordHarnessJobEvents(ctx, run, agent, sbName, jobID, st.Phase != openshell.JobRunning)
 	if h := agent.Spec.Runtime.Harness; h != "" && st.Output != "" {
 		r.recordHarnessSession(ctx, run, h, st.Output)
 	}

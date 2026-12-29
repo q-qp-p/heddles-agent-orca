@@ -283,3 +283,46 @@ func TestShellQuote(t *testing.T) {
 		t.Error("ValidEnvName wrong")
 	}
 }
+
+func TestReadJobOutput_IncrementalChunksExceeding12KB(t *testing.T) {
+	useTempJobRoot(t)
+	ex := &localExec{}
+	// Write 300 lines (~24 KB, double the old 12 KB PollJob tail limit) plus a final unterminated line.
+	script := `i=0; while [ "$i" -lt 300 ]; do printf '{"seq":%d,"pad":"012345678901234567890123456789012345678901234567890123456789"}\n' "$i"; i=$((i+1)); done; printf '{"seq":300,"tail":true}'`
+	if err := StartJob(context.Background(), ex, "sb", "big-1", script, nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, ex, "big-1")
+
+	var offset int64
+	var combined strings.Builder
+	chunks := 0
+	for {
+		ch, err := ReadJobOutput(context.Background(), ex, "sb", "big-1", offset, 4096, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		combined.WriteString(ch.Data)
+		offset = ch.NextOffset
+		chunks++
+		if !ch.More {
+			break
+		}
+	}
+	if chunks < 5 {
+		t.Errorf("expected multiple 4KB chunks, got %d", chunks)
+	}
+	// The 300 newline-terminated lines are read; the unterminated trailing line waits until includeTrailing=true.
+	if strings.Contains(combined.String(), `"seq":300`) {
+		t.Errorf("unterminated trailing line should not be returned when includeTrailing=false")
+	}
+	final, err := ReadJobOutput(context.Background(), ex, "sb", "big-1", offset, 4096, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	combined.WriteString(final.Data)
+	lines := strings.Split(combined.String(), "\n")
+	if len(lines) != 301 || !strings.Contains(lines[0], `"seq":0`) || !strings.Contains(lines[299], `"seq":299`) || lines[300] != `{"seq":300,"tail":true}` {
+		t.Fatalf("got %d lines; first=%q last=%q", len(lines), lines[0], lines[len(lines)-1])
+	}
+}

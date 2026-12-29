@@ -75,12 +75,18 @@ export type TraceEvent =
       raw: string
     }
   // A step of a coding-agent CLI harness (Agent.spec.runtime.harness), read from the CLI's
-  // output stream: what it said, ran, got back, and how much of its subscription it used.
+  // output stream: what it said, thought, ran, got back, and how much of its subscription it used.
   | {
       type: 'harness'
       // When the CLI reported the step, if it said; otherwise the row falls back to the trace's time.
       time?: string
-      kind: 'init' | 'message' | 'tool_use' | 'tool_result' | 'result' | 'rate_limit' | string
+      harness?: string
+      kind: 'init' | 'message' | 'thinking' | 'tool_use' | 'tool_result' | 'result' | 'rate_limit' | string
+      category?: 'mcp' | 'builtin' | 'subagent' | string
+      mcp?: { server: string; tool: string }
+      parentToolUseId?: string
+      thinkingTokens?: number
+      thinkingRedacted?: boolean
       model?: string
       tool?: string
       toolUseId?: string
@@ -91,7 +97,13 @@ export type TraceEvent =
       durationMs?: number
       // List-price equivalent, not what a subscription bills.
       costUsd?: number
-      usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheCreationTokens?: number }
+      usage?: {
+        inputTokens: number
+        outputTokens: number
+        thinkingTokens?: number
+        cacheReadTokens?: number
+        cacheCreationTokens?: number
+      }
       status?: string
       // Share (0 to 1) of each subscription window used, e.g. five_hour, seven_day.
       utilization?: Record<string, number>

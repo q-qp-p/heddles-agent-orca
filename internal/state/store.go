@@ -38,6 +38,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/redis/go-redis/v9"
+
+	"github.com/heddles/agent-orca/internal/redact"
 )
 
 // Config holds connection parameters for the state store, sourced from Helm values
@@ -386,6 +388,7 @@ func (s *redisStore) DeleteKey(ctx context.Context, key string) error {
 
 func (s *redisStore) SaveTraceEvent(ctx context.Context, key string, eventJSON string) error {
 	expiry := 24 * time.Hour
+	eventJSON = redact.TraceEvent(eventJSON)
 	if err := s.client.XAdd(ctx, &redis.XAddArgs{
 		Stream: key,
 		MaxLen: s.tokenStreamMaxLen,

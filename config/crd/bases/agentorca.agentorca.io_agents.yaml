@@ -469,13 +469,15 @@ spec:
                       claude-code expects the CLI run with --output-format stream-json
                       --verbose. agy (the Antigravity CLI) expects `agy -p` run with
                       --output-format stream-json, or json for the answer only. codex expects
-                      `codex exec --json`. The run's output is the CLI's answer; the steps are
-                      in the trace. Requires runtime.sandbox.
+                      `codex exec --json`. auto sniffs the stream format at runtime (useful for
+                      dual-harness wrappers that may fall back between CLIs). The run's output
+                      is the CLI's answer; the steps are in the trace. Requires runtime.sandbox.
                       See docs/claude-code-subscription.md and docs/agy-cli.md.
                     enum:
                     - claude-code
                     - agy
                     - codex
+                    - auto
                     type: string
                   inputMode:
                     description: |-
@@ -755,6 +757,26 @@ spec:
                       ShimTarget is the hostname to intercept when Framework is "shim".
                       Example: "api.openai.com", "generativelanguage.googleapis.com"
                     type: string
+                  telemetry:
+                    description: |-
+                      Telemetry configures optional capture policies for harness traces
+                      (such as whether model thinking text is withheld or summarized).
+                    properties:
+                      thinking:
+                        default: tokens_only
+                        description: |-
+                          Thinking controls how model thinking/reasoning blocks are captured in
+                          harness traces:
+                          - "tokens_only" (default): emit thinking steps with token counts and
+                            metadata only; omit raw reasoning text.
+                          - "summary": persist redacted, truncated reasoning text.
+                          - "off": do not emit thinking trace events.
+                        enum:
+                        - "off"
+                        - tokens_only
+                        - summary
+                        type: string
+                    type: object
                 required:
                 - ociRef
                 type: object

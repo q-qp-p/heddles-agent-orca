@@ -94,6 +94,27 @@ func (j *workflowJobs) exec(_ context.Context, sandbox string, command []string,
 			output = job.output
 		}
 		return &openshell.ExecResult{Stdout: []byte("STATE " + state + "\n---\n" + output)}, nil
+	case strings.Contains(command[2], `echo "SIZE $size"`):
+		job := j.jobs[key]
+		output := ""
+		if job != nil {
+			output = job.output
+		}
+		var offset, maxBytes int
+		if len(command) >= 7 {
+			_, _ = fmt.Sscanf(command[6], "%d", &offset)
+		}
+		if len(command) >= 8 {
+			_, _ = fmt.Sscanf(command[7], "%d", &maxBytes)
+		}
+		slice := ""
+		if offset < len(output) {
+			slice = output[offset:]
+			if maxBytes > 0 && len(slice) > maxBytes {
+				slice = slice[:maxBytes]
+			}
+		}
+		return &openshell.ExecResult{Stdout: fmt.Appendf(nil, "SIZE %d\n---\n%s", len(output), slice)}, nil
 	case strings.Contains(command[2], "kill -TERM"):
 		if job := j.jobs[key]; job != nil && job.phase == openshell.JobRunning {
 			job.phase, job.exitCode = openshell.JobExited, 143

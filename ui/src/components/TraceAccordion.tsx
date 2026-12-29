@@ -46,6 +46,7 @@ const TRACE_FILTERS = [
   { key: 'tools', label: 'Tools' },
   { key: 'mcp', label: 'MCP' },
   { key: 'rag', label: 'RAG' },
+  { key: 'thinking', label: 'Thinking' },
   { key: 'guardrails', label: 'Guardrails' },
   { key: 'fallbacks', label: 'Fallbacks' },
   { key: 'network', label: 'Network' },
@@ -94,15 +95,38 @@ export function TraceAccordion({ entries, streaming, markdown, feedbackRun }: Pr
     const ev = entry.event
     const bt = (ev as { backendType?: string }).backendType
     switch (filter) {
-      case 'tools': return ev.type === STREAM_EVENT_TYPE.toolCall || ev.type === STREAM_EVENT_TYPE.toolResult || ev.type === 'toolApproval'
-      case 'mcp': return ((ev.type === STREAM_EVENT_TYPE.toolCall || ev.type === STREAM_EVENT_TYPE.toolResult || ev.type === 'mcpDiscovery') && (bt === 'mcp' || ev.type === 'mcpDiscovery'))
-      case 'rag': return ((ev.type === STREAM_EVENT_TYPE.toolCall || ev.type === STREAM_EVENT_TYPE.toolResult || ev.type === 'ragResult') && (bt === 'rag' || ev.type === 'ragResult'))
+      case 'tools':
+        return (
+          ev.type === STREAM_EVENT_TYPE.toolCall ||
+          ev.type === STREAM_EVENT_TYPE.toolResult ||
+          ev.type === 'toolApproval' ||
+          (ev.type === 'harness' && (ev.kind === 'tool_use' || ev.kind === 'tool_result'))
+        )
+      case 'mcp':
+        return (
+          ((ev.type === STREAM_EVENT_TYPE.toolCall || ev.type === STREAM_EVENT_TYPE.toolResult || ev.type === 'mcpDiscovery') &&
+            (bt === 'mcp' || ev.type === 'mcpDiscovery')) ||
+          (ev.type === 'harness' && (ev.category === 'mcp' || !!ev.mcp))
+        )
+      case 'rag':
+        return (
+          ((ev.type === STREAM_EVENT_TYPE.toolCall || ev.type === STREAM_EVENT_TYPE.toolResult || ev.type === 'ragResult') &&
+            (bt === 'rag' || ev.type === 'ragResult')) ||
+          ev.type === 'hindsight'
+        )
+      case 'thinking':
+        return ev.type === 'thought' || (ev.type === 'harness' && ev.kind === 'thinking')
       case 'guardrails': return ev.type === 'guardrail'
       case 'fallbacks': return ev.type === 'providerFallback'
       case 'network': return ev.type === 'egress'
       case 'harness': return ev.type === 'harness'
       case 'budget': return ev.type === 'budget'
-      case 'errors': return ev.type === STREAM_EVENT_TYPE.error || ev.type === STREAM_EVENT_TYPE.fail
+      case 'errors':
+        return (
+          ev.type === STREAM_EVENT_TYPE.error ||
+          ev.type === STREAM_EVENT_TYPE.fail ||
+          (ev.type === 'harness' && !!ev.isError)
+        )
       default: return true
     }
   })
@@ -557,20 +581,82 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
               <span style={content}><span style={hi}>says</span> {event.text}</span>
             </div>
           )
-        case 'tool_use':
+        case 'thinking': {
+          const metaParts: string[] = []
+          if (event.thinkingTokens) metaParts.push(`${event.thinkingTokens.toLocaleString()} tokens`)
+          if (event.durationMs) metaParts.push(`${(event.durationMs / 1000).toFixed(1)}s`)
+          const meta = metaParts.length > 0 ? ` (${metaParts.join(' · ')})` : ''
+          if (!event.text) {
+            return (
+              <div style={row}>
+                <span style={muted}>{time}</span>
+                <Icon icon={ICON.thought} size={14} color="var(--ds-accent)" />
+                <span style={content}>
+                  <span style={hi}>thinking</span>
+                  {meta}
+                  {event.thinkingRedacted ? <span style={{ color: 'var(--ds-text-muted)' }}> — tokens only</span> : null}
+                </span>
+              </div>
+            )
+          }
           return (
             <div style={row}>
               <span style={muted}>{time}</span>
-              <Icon icon={ICON.tool} size={14} color="var(--ds-warning)" />
-              <span style={content}><span style={hi}>runs {event.tool}</span> <span style={{ color: 'var(--ds-text-muted)' }}>{event.input}</span></span>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-label={expanded ? 'Collapse thinking' : 'Expand thinking'}
+                onClick={() => setExpanded((e) => !e)}
+                style={{
+                  margin: 0,
+                  padding: 0,
+                  border: 'none',
+                  background: 'transparent',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <Icon icon={ICON.chevronRight} size={12} style={{ transform: expanded ? 'rotate(90deg)' : undefined }} ariaHidden={true} />
+                <Icon icon={ICON.thought} size={14} color="var(--ds-accent)" />
+                <span style={hi}>thinking</span>
+                {meta ? <span style={muted}>{meta}</span> : null}
+              </button>
+              {expanded && (
+                <span style={{ ...content, marginTop: 4, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                  {event.text}
+                </span>
+              )}
             </div>
           )
+        }
+        case 'tool_use': {
+          const isMCP = event.category === 'mcp' || !!event.mcp
+          const toolLabel = event.mcp ? event.mcp.tool : event.tool
+          return (
+            <div style={row}>
+              <span style={muted}>{time}</span>
+              <Icon icon={isMCP ? ICON.mcpserver : ICON.tool} size={14} color="var(--ds-warning)" />
+              {event.mcp && <span style={s.backendChip}>mcp · {event.mcp.server}</span>}
+              <span style={content}><span style={hi}>runs {toolLabel}</span> <span style={{ color: 'var(--ds-text-muted)' }}>{event.input}</span></span>
+            </div>
+          )
+        }
         case 'tool_result':
           return (
             <div style={tone(!!event.isError)}>
               <span style={muted}>{time}</span>
               <Icon icon={event.isError ? ICON.stop : ICON.check} size={14} color={event.isError ? 'var(--ds-error)' : 'var(--ds-success)'} />
-              <span style={{ ...content, ...(event.isError ? { color: '#fca5a5' } : {}) }}><span style={hi}>{event.isError ? 'failed' : 'result'}</span> {event.text}</span>
+              {event.mcp && <span style={s.backendChip}>mcp · {event.mcp.server}</span>}
+              <span style={{ ...content, ...(event.isError ? { color: '#fca5a5' } : {}) }}>
+                <span style={hi}>{event.isError ? 'failed' : 'result'}</span> {event.text}
+                {event.durationMs !== undefined && event.durationMs > 0 && (
+                  <span style={{ color: 'var(--ds-text-muted)', marginLeft: 8, fontSize: 10 }}>
+                    ({event.durationMs}ms)
+                  </span>
+                )}
+              </span>
             </div>
           )
         case 'rate_limit': {
@@ -597,7 +683,12 @@ function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: 
               <span style={{ ...content, ...(event.isError ? { color: '#fca5a5' } : {}) }}>
                 <span style={hi}>{event.isError ? 'agent CLI failed' : 'agent CLI finished'}</span>
                 {event.turns ? <> — {event.turns} turns</> : null}
-                {u ? <> · {u.inputTokens.toLocaleString()} in / {u.outputTokens.toLocaleString()} out tokens</> : null}
+                {u ? (
+                  <>
+                    {' '}· {u.inputTokens.toLocaleString()} in / {u.outputTokens.toLocaleString()} out
+                    {u.thinkingTokens ? <> / {u.thinkingTokens.toLocaleString()} thinking</> : null} tokens
+                  </>
+                ) : null}
                 {event.durationMs ? <> · {(event.durationMs / 1000).toFixed(1)}s</> : null}
                 {event.text ? <>: {event.text}</> : null}
               </span>
