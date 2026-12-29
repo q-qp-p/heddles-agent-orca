@@ -824,8 +824,6 @@ func (a *ExternalAuth) findFederatedTenant(issuer string, claims map[string]any)
 	var claimMatch *agentorcav1alpha1.TenantConfig
 	var memberMatch *agentorcav1alpha1.TenantConfig
 	var issuerOnly *agentorcav1alpha1.TenantConfig
-	email, _ := claims["email"].(string)
-	sub, _ := claims["sub"].(string)
 	for key, tc := range a.tenantCache {
 		if !strings.HasPrefix(key, "federated:") {
 			continue
@@ -834,22 +832,13 @@ func (a *ExternalAuth) findFederatedTenant(issuer string, claims map[string]any)
 		if fed == nil || fed.IssuerURL != issuer {
 			continue
 		}
-		if fed.MatchClaim != "" {
-			if claimValue, _ := claims[fed.MatchClaim].(string); claimValue == fed.MatchValue && claimMatch == nil {
-				claimMatch = tc
-			}
+		if claimMatch == nil && fedClaimMatches(fed, claims) {
+			claimMatch = tc
 		}
-		if len(tc.Spec.Members) > 0 && memberMatch == nil {
-			userClaim := fed.ClaimMappings.UserID
-			var mapped string
-			if userClaim != "" {
-				mapped, _ = claims[userClaim].(string)
-			}
-			if _, ok := tenancy.MemberRoleFor(tc.Spec.Members, mapped, email, sub); ok {
-				memberMatch = tc
-			}
+		if memberMatch == nil && fedMemberMatches(tc, claims) {
+			memberMatch = tc
 		}
-		if fed.MatchClaim == "" && len(tc.Spec.Members) == 0 && issuerOnly == nil {
+		if issuerOnly == nil && fedIssuerOnly(tc) {
 			issuerOnly = tc
 		}
 	}
@@ -860,6 +849,47 @@ func (a *ExternalAuth) findFederatedTenant(issuer string, claims map[string]any)
 		return memberMatch
 	}
 	return issuerOnly
+}
+
+// fedClaimMatches reports whether the claims carry the tenant's matchClaim value.
+func fedClaimMatches(fed *agentorcav1alpha1.FederatedAuthConfig, claims map[string]any) bool {
+	if fed.MatchClaim == "" {
+		return false
+	}
+	claimValue, _ := claims[fed.MatchClaim].(string)
+	return claimValue == fed.MatchValue
+}
+
+// fedMemberMatches reports whether the claims identify one of the tenant's
+// direct members.
+func fedMemberMatches(tc *agentorcav1alpha1.TenantConfig, claims map[string]any) bool {
+	if len(tc.Spec.Members) == 0 || tc.Spec.Federated == nil {
+		return false
+	}
+	email, _ := claims["email"].(string)
+	sub, _ := claims["sub"].(string)
+	var mapped string
+	if userClaim := tc.Spec.Federated.ClaimMappings.UserID; userClaim != "" {
+		mapped, _ = claims[userClaim].(string)
+	}
+	_, ok := tenancy.MemberRoleFor(tc.Spec.Members, mapped, email, sub)
+	return ok
+}
+
+// fedIssuerOnly reports whether the tenant trusts any token from its issuer:
+// no matchClaim and no direct members.
+func fedIssuerOnly(tc *agentorcav1alpha1.TenantConfig) bool {
+	return tc.Spec.Federated != nil && tc.Spec.Federated.MatchClaim == "" && len(tc.Spec.Members) == 0
+}
+
+// federatedTenantAdmits reports whether a verified login with these claims is
+// admitted to tc by the same rules findFederatedTenant applies to bearer
+// tokens: the matchClaim value, a direct member, or issuer-only trust.
+func federatedTenantAdmits(tc *agentorcav1alpha1.TenantConfig, claims map[string]any) bool {
+	if tc == nil || tc.Spec.Federated == nil {
+		return false
+	}
+	return fedClaimMatches(tc.Spec.Federated, claims) || fedMemberMatches(tc, claims) || fedIssuerOnly(tc)
 }
 
 // ResolveFederatedTenant resolves the federated tenant for an already-verified OIDC

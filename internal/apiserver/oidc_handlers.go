@@ -24,6 +24,7 @@ import (
 	"html/template"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -627,6 +628,23 @@ func (h *OIDCLoginHandler) handleCallback(w http.ResponseWriter, r *http.Request
 	// Ensure the login was valid: reject unverified emails (Google/Keycloak).
 	if ev, ok := principal.Claims["email_verified"]; ok && !claimIsTrue(ev) {
 		http.Error(w, `{"error":"email not verified"}`, http.StatusUnauthorized)
+		return
+	}
+
+	// The tenant was named by the browser: the verified identity must still be
+	// one the tenant admits (its matchClaim value, a direct member, or issuer-only
+	// trust), exactly as for a bearer token.
+	claims := make(map[string]any, len(principal.Claims)+2)
+	maps.Copy(claims, principal.Claims)
+	if _, ok := claims["sub"]; !ok && principal.Subject != "" {
+		claims["sub"] = principal.Subject
+	}
+	if _, ok := claims["email"]; !ok && principal.Email != "" {
+		claims["email"] = principal.Email
+	}
+	if !federatedTenantAdmits(tc, claims) {
+		slog.Warn("oidc callback: login not admitted by the tenant", "tenant", tc.Name)
+		http.Error(w, `{"error":"this account is not allowed to sign in to this tenant"}`, http.StatusForbidden)
 		return
 	}
 

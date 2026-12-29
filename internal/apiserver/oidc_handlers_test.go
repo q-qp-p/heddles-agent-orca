@@ -557,3 +557,64 @@ func TestOIDCHandlerCLIConfig(t *testing.T) {
 		t.Fatalf("cli-config must never leak secret references")
 	}
 }
+
+func callbackStatus(t *testing.T, tc *agentorcav1alpha1.TenantConfig, principal *oidc.IDTokenPrincipal) (int, string) {
+	t.Helper()
+	h := newHandler(testAuth(t, testRSAKey(t), tc), principal)
+	state, sealed := loginFlow(t, h, tc.Name)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/oauth/callback?code=x&state="+state, nil)
+	req.AddCookie(&http.Cookie{Name: oidcStateCookie, Value: state})
+	req.AddCookie(&http.Cookie{Name: oidcLoginCookie, Value: sealed})
+	h.handleCallback(rec, req)
+	return rec.Code, getCookie(rec, oidcSessionCookie)
+}
+
+// The tenant is named by the browser; the callback applies the tenant's own
+// admission rules to the verified login.
+func TestOIDCLogin_Callback_AppliesTheTenantsAdmissionRules(t *testing.T) {
+	principal := func(userID, owner string) *oidc.IDTokenPrincipal {
+		return &oidc.IDTokenPrincipal{
+			Issuer: "https://idp.example.com", UserID: userID, Subject: userID,
+			Claims: map[string]any{"repository_owner": owner, "email_verified": true},
+		}
+	}
+
+	// matchClaim set: only a login carrying the value is admitted.
+	tc := loginTenant("shared", "repository_owner", "acme")
+	if code, session := callbackStatus(t, tc, principal("u1", "someone-else")); code != http.StatusForbidden || session != "" {
+		t.Errorf("non-matching claim: %d, session %q; want 403 and no session", code, session)
+	}
+	if code, session := callbackStatus(t, tc, principal("u1", "acme")); code != http.StatusFound || session == "" {
+		t.Errorf("matching claim: %d, session %q; want 302 and a session", code, session)
+	}
+
+	// No matchClaim but direct members: only a member is admitted.
+	members := loginTenant("personal", "", "")
+	members.Spec.Members = []agentorcav1alpha1.TenantMember{{Subject: "owner-sub", Role: "admin"}}
+	if code, session := callbackStatus(t, members, principal("intruder", "acme")); code != http.StatusForbidden || session != "" {
+		t.Errorf("non-member of a members-only tenant: %d, session %q; want 403 and no session", code, session)
+	}
+	if code, session := callbackStatus(t, members, principal("owner-sub", "acme")); code != http.StatusFound || session == "" {
+		t.Errorf("member: %d, session %q; want 302 and a session", code, session)
+	}
+
+	// The callback and the bearer matcher agree.
+	for _, c := range []struct {
+		tc     *agentorcav1alpha1.TenantConfig
+		claims map[string]any
+	}{
+		{tc, map[string]any{"repository_owner": "acme"}},
+		{tc, map[string]any{"repository_owner": "x"}},
+		{members, map[string]any{"sub": "owner-sub"}},
+		{members, map[string]any{"sub": "other"}},
+		{loginTenant("open", "", ""), map[string]any{"sub": "anyone"}},
+	} {
+		a := testAuth(t, testRSAKey(t), c.tc)
+		a.tenantCache = map[string]*agentorcav1alpha1.TenantConfig{"federated:" + c.tc.Name: c.tc}
+		want := a.findFederatedTenant("https://idp.example.com", c.claims) != nil
+		if got := federatedTenantAdmits(c.tc, c.claims); got != want {
+			t.Errorf("tenant %s claims %v: callback admits=%v, bearer matcher=%v", c.tc.Name, c.claims, got, want)
+		}
+	}
+}
