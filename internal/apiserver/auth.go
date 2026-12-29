@@ -109,7 +109,18 @@ type TenantIdentity struct {
 	ConcurrentRuns int
 	// BudgetPerDayUSD is spec.budgetPerDayUSD.
 	BudgetPerDayUSD string
+
+	// Via is how the UI API authenticated the request: identityViaSession (the
+	// signed-in browser cookie) or identityViaBearer (an Authorization header).
+	// Empty where it is not recorded.
+	Via string
 }
+
+// How the UI API authenticated a request (TenantIdentity.Via).
+const (
+	identityViaSession = "session"
+	identityViaBearer  = "bearer"
+)
 
 // contextKey is an unexported type for context keys to avoid collisions.
 type contextKey int

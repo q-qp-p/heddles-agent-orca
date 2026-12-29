@@ -26,6 +26,9 @@ import (
 	"strings"
 	"testing"
 
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/postgresql"
 )
 
@@ -142,5 +145,67 @@ func TestDecideApprovalTwiceConflicts(t *testing.T) {
 	s.handleApproval(rec, asUser(httptest.NewRequest(http.MethodPost, "/api/approvals/a2/reject", nil), "bob"))
 	if rec.Code != http.StatusConflict {
 		t.Errorf("deciding a decided approval: %d, want 409", rec.Code)
+	}
+}
+
+func approvalsServerWithTenant(t *testing.T, requireUI bool) (*UIServer, *fakeApprovals) {
+	t.Helper()
+	s, f := approvalsServer()
+	tc := inviteTenantConfig("team-a")
+	if requireUI {
+		tc.Spec.Approvals = &agentorcav1alpha1.TenantApprovals{RequireUI: true}
+	}
+	s.crdClient = fake.NewClientBuilder().WithScheme(listCRDTestScheme(t)).WithObjects(tc).Build()
+	return s, f
+}
+
+func decideAs(s *UIServer, id *TenantIdentity) int {
+	req := httptest.NewRequest(http.MethodPost, "/api/approvals/a2/approve", strings.NewReader(`{}`))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, id))
+	rec := httptest.NewRecorder()
+	s.handleApproval(rec, req)
+	return rec.Code
+}
+
+func TestRequireUIRefusesEveryBearerButNotTheSession(t *testing.T) {
+	user := func(via string) *TenantIdentity {
+		return &TenantIdentity{TenantName: "team-a", Roles: testAdminRoles, Namespaces: []string{"team-a"}, UserID: "alice", Via: via}
+	}
+	// Default: a user's bearer token may decide, as before.
+	s, _ := approvalsServerWithTenant(t, false)
+	if code := decideAs(s, user(identityViaBearer)); code != http.StatusOK {
+		t.Errorf("default tenant, bearer: %d, want 200", code)
+	}
+	// requireUI: only the browser session may decide.
+	for via, want := range map[string]int{identityViaBearer: http.StatusForbidden, "": http.StatusForbidden, identityViaSession: http.StatusOK} {
+		s, f := approvalsServerWithTenant(t, true)
+		if code := decideAs(s, user(via)); code != want {
+			t.Errorf("requireUI, via %q: %d, want %d", via, code, want)
+		}
+		if want == http.StatusForbidden && f.rows["a2"].Status != postgresql.ApprovalPending {
+			t.Errorf("requireUI, via %q: a refused request decided the approval", via)
+		}
+	}
+	// A tenant with no TenantConfig sets no requirement.
+	s, _ = approvalsServerWithTenant(t, false)
+	if code := decideAs(s, &TenantIdentity{TenantName: "gone", Roles: testAdminRoles, Namespaces: []string{"team-a"}, UserID: "alice", Via: identityViaBearer}); code != http.StatusOK {
+		t.Errorf("tenant without a TenantConfig: %d (no requireUI is set anywhere)", code)
+	}
+}
+
+// Machine tokens and service accounts carry no user ID and never decide, with or
+// without requireUI.
+func TestMachineCallersNeverDecideApprovals(t *testing.T) {
+	for _, requireUI := range []bool{false, true} {
+		for _, via := range []string{identityViaBearer, identityViaSession, ""} {
+			s, f := approvalsServerWithTenant(t, requireUI)
+			machine := &TenantIdentity{TenantName: "team-a", Roles: testAdminRoles, Namespaces: []string{"team-a"}, Via: via}
+			if code := decideAs(s, machine); code != http.StatusForbidden {
+				t.Errorf("machine caller (requireUI=%v via=%q): %d, want 403", requireUI, via, code)
+			}
+			if f.rows["a2"].Status != postgresql.ApprovalPending {
+				t.Errorf("machine caller decided an approval")
+			}
+		}
 	}
 }

@@ -78,6 +78,17 @@ spec:
                   type: string
                 minItems: 1
                 type: array
+              approvals:
+                description: Approvals sets how the tenant's approvals may be decided.
+                properties:
+                  requireUI:
+                    description: |-
+                      RequireUI refuses approve and reject from every bearer token (user,
+                      machine and AI-client tokens alike); only a signed-in browser session may
+                      decide. The default is false: a user's bearer token may decide approvals.
+                      Run pods and machine tokens never decide approvals, whatever this is set to.
+                    type: boolean
+                type: object
               authMode:
                 description: |-
                   AuthMode selects the authentication strategy for this tenant.

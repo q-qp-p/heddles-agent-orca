@@ -603,6 +603,7 @@ Each tenant also gets a generated ID (`status.tenantID`) that isolates its objec
 | `allowedAgents` | Agents the tenant may see and run. Omitted or empty: every agent in the allowed namespaces. Otherwise only those listed |
 | `rateLimit` | `requestsPerMinute` and `concurrentRuns` |
 | `budgetPerDayUSD` | Daily spend cap |
+| `approvals` | `requireUI` (default `false`): when `true`, approve and reject are refused for every bearer token, including a user's, and only a signed-in browser session may decide. Run pods and machine tokens never decide approvals |
 | `notifications` | Admin/Git-owned notification config: `channels` (schedule destinations) plus `approvals` and `workflows` (Slack DM via `userID` or channel via `channelID` through a tenant's shared Slack app) |
 
 ---

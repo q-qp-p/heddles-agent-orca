@@ -86,6 +86,10 @@ type TenantConfigSpec struct {
 	// +optional
 	Members []TenantMember `json:"members,omitempty"`
 
+	// Approvals sets how the tenant's approvals may be decided.
+	// +optional
+	Approvals *TenantApprovals `json:"approvals,omitempty"`
+
 	// Notifications are the places the tenant's schedules, approvals and
 	// workflow completions can send a message to. Administrators own this field
 	// in Git / Kubernetes: it is not writable from the UI, which only lists the
@@ -246,6 +250,16 @@ const (
 	// NotificationChannelSMTP sends an email.
 	NotificationChannelSMTP = "smtp"
 )
+
+// TenantApprovals configures who may decide the tenant's approvals.
+type TenantApprovals struct {
+	// RequireUI refuses approve and reject from every bearer token (user,
+	// machine and AI-client tokens alike); only a signed-in browser session may
+	// decide. The default is false: a user's bearer token may decide approvals.
+	// Run pods and machine tokens never decide approvals, whatever this is set to.
+	// +optional
+	RequireUI bool `json:"requireUI,omitempty"`
+}
 
 // TenantNotifications lists the tenant's notification channels and operational
 // notice destinations.

@@ -351,6 +351,7 @@ func (s *UIServer) requireAuth(next http.Handler) http.Handler {
 		}
 		if s.oidcLogin != nil {
 			if identity, ok := s.oidcLogin.verifySession(r); ok {
+				identity.Via = identityViaSession
 				ctx := context.WithValue(r.Context(), tenantIdentityKey, identity)
 				if !requireViewer(w, r.WithContext(ctx)) {
 					return
@@ -364,6 +365,7 @@ func (s *UIServer) requireAuth(next http.Handler) http.Handler {
 			if token := extractBearer(r); token != "" {
 				if s.externalAuth != nil {
 					if identity, err := s.externalAuth.ValidateToken(r.Context(), token); err == nil && identity != nil {
+						identity.Via = identityViaBearer
 						ctx := context.WithValue(r.Context(), tenantIdentityKey, identity)
 						if !requireViewer(w, r.WithContext(ctx)) {
 							return
@@ -393,6 +395,7 @@ func (s *UIServer) requireAuth(next http.Handler) http.Handler {
 		}
 		if s.externalAuth != nil {
 			if identity, err := s.externalAuth.ValidateToken(r.Context(), token); err == nil && identity != nil {
+				identity.Via = identityViaBearer
 				ctx := context.WithValue(r.Context(), tenantIdentityKey, identity)
 				if !requireViewer(w, r.WithContext(ctx)) {
 					return

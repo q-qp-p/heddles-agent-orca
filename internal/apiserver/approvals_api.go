@@ -124,6 +124,12 @@ func (s *UIServer) handleApproval(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "deciding an approval needs a signed-in user", http.StatusForbidden)
 		return
 	}
+	// Only a browser session passes a tenant that requires the UI: a bearer
+	// token, or a request whose authentication was not recorded, does not.
+	if tenant.Via != identityViaSession && s.tenantRequiresApprovalUI(r.Context(), tenant) {
+		http.Error(w, `{"error":"this tenant requires approvals to be decided in the web UI"}`, http.StatusForbidden)
+		return
+	}
 	var body struct {
 		Reason string `json:"reason"`
 	}
@@ -172,4 +178,22 @@ func (s *UIServer) handleApproval(w http.ResponseWriter, r *http.Request) {
 	s.recordAudit(w, r, auditEventFor(verb, "Approval", a.Namespace, id, "",
 		fmt.Sprintf("%s approval %s (%s) for run %q", verb, id, a.Kind, a.RunName)))
 	jsonResponse(w, decided)
+}
+
+// tenantRequiresApprovalUI reports whether the caller's tenant sets
+// spec.approvals.requireUI. It fails closed: a tenant that cannot be resolved
+// is treated as requiring the UI.
+func (s *UIServer) tenantRequiresApprovalUI(ctx context.Context, tenant *TenantIdentity) bool {
+	tc := s.externalAuth.tenantConfigByID(tenant.TenantID)
+	if tc == nil {
+		tc = s.externalAuth.tenantConfigFor(tenant.TenantName)
+	}
+	if tc == nil && s.crdClient != nil {
+		var err error
+		if tc, err = s.findTenantConfigByName(ctx, tenant.TenantName); err != nil {
+			slog.Warn("resolving tenant for approval policy", "tenant", tenant.TenantName, "err", err)
+			return true
+		}
+	}
+	return tc != nil && tc.Spec.Approvals != nil && tc.Spec.Approvals.RequireUI
 }
