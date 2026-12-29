@@ -37,6 +37,7 @@ const (
 const (
 	EnvMCPURL         = "AGENTORCA_MCP_URL"
 	EnvBoardURL       = "AGENTORCA_BOARD_URL"
+	EnvTraceURL       = "AGENTORCA_TRACE_URL"
 	EnvBoardID        = "AGENTORC_BOARD_ID"
 	EnvBoardTriggerID = "AGENTORC_BOARD_TRIGGER_MSG_ID"
 	EnvResumeSession  = "AGENTORC_RESUME_SESSION"
@@ -77,12 +78,21 @@ func BoardSandboxName(namespace, boardID, agentName string) string {
 	return "ao-" + hex.EncodeToString(sum[:])[:16]
 }
 
-// BoardEnv returns the non-secret board endpoints for a sandbox whose router is
-// routerHost.
+// TraceEnv returns the non-secret trace-ingest endpoint for a sandbox whose
+// per-run model-router is routerHost.
+func TraceEnv(routerHost string) map[string]string {
+	return map[string]string{
+		EnvTraceURL: "http://" + routerHost + ":8080/v1/trace-events",
+	}
+}
+
+// BoardEnv returns the non-secret board and trace endpoints for a sandbox whose
+// router is routerHost.
 func BoardEnv(routerHost string) map[string]string {
 	return map[string]string{
 		EnvMCPURL:   "http://" + routerHost + ":8080/mcp",
 		EnvBoardURL: "http://" + routerHost + ":8080/v1/boards",
+		EnvTraceURL: "http://" + routerHost + ":8080/v1/trace-events",
 	}
 }
 

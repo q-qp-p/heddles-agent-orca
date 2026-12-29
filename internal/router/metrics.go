@@ -62,6 +62,8 @@ type Metrics struct {
 	hindsightDuration *prometheus.HistogramVec
 	// hindsightErrors counts failed or timed-out hindsight operations by op, boundary, and reason.
 	hindsightErrors *prometheus.CounterVec
+	// traceIngestEvents counts trace events received on POST /v1/trace-events by type and status.
+	traceIngestEvents *prometheus.CounterVec
 }
 
 // Outcomes of an LLM call for the spend metric.
@@ -152,11 +154,15 @@ func NewMetrics(reg prometheus.Registerer) *Metrics {
 			Name: "agentorca_hindsight_errors_total",
 			Help: "Failed or timed-out Hindsight memory operations by operation, boundary, and reason.",
 		}, []string{"op", "boundary", "reason"}),
+		traceIngestEvents: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "agentorca_modelrouter_trace_ingest_events_total",
+			Help: "Trace events processed by POST /v1/trace-events, by event type and status.",
+		}, []string{"type", "status"}),
 	}
 	if reg != nil {
 		reg.MustRegister(m.tokens, m.toolCalls, m.streamDuration, m.spendUSD,
 			m.llmTokens, m.llmLatency, m.llmTTFT, m.llmErrors, m.routingDecisions, m.routingFallbacks, m.telemetryDropped,
-			m.hindsightOps, m.hindsightDuration, m.hindsightErrors)
+			m.hindsightOps, m.hindsightDuration, m.hindsightErrors, m.traceIngestEvents)
 	}
 	return m
 }
@@ -268,4 +274,12 @@ func (m *Metrics) RecordHindsightOp(op, boundary, outcome string, duration time.
 	if outcome != hindsightOutcomeOK {
 		m.hindsightErrors.WithLabelValues(op, boundary, outcome).Inc()
 	}
+}
+
+// IncTraceIngest counts one trace event handled by POST /v1/trace-events. Nil-safe.
+func (m *Metrics) IncTraceIngest(eventType, status string) {
+	if m == nil {
+		return
+	}
+	m.traceIngestEvents.WithLabelValues(eventType, status).Inc()
 }

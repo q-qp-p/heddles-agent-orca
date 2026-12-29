@@ -198,6 +198,10 @@ type Router struct {
 	// Hindsight retains are queued so the operator's outbox drainer can replay
 	// them even after this pod exits. Falls back to r.store when unset.
 	hindsightOutboxStore memory.OutboxStore
+
+	// traceIngest holds bounded per-run deduplication, cap accounting, and
+	// caller-verification cache for POST /v1/trace-events.
+	traceIngest traceIngestState
 }
 
 // New creates a Router with the given configuration.
@@ -4966,6 +4970,7 @@ func (r *Router) ClaimRun(input WarmRunInput) {
 	r.hindsightRecalled = false
 	r.hindsightRecallMsg = nil
 	r.hindsightClarifyAnswer = ""
+	r.traceIngest.reset()
 
 	// Load the resume checkpoint (a prior chat turn, or this run's own state
 	// when it restarted) for warm-mode runs. This mirrors the checkpoint loading

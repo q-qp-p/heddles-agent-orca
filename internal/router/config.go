@@ -80,6 +80,10 @@ type Config struct {
 	// (Agent.Spec.Runtime.LocalTools); see local_tools.go.
 	LocalTools bool
 
+	// TelemetryThinkingMode controls how pushed thinking events (POST /v1/trace-events)
+	// are handled: "off", "tokens_only" (default when empty), or "summary".
+	TelemetryThinkingMode string `json:"telemetryThinkingMode,omitempty"`
+
 	// Providers is the ordered list of LLM providers resolved from the ModelSelector.
 	Providers []ProviderConfig
 	// Strategy is the routing strategy: "rule-based", "llm-meta", "hybrid" or

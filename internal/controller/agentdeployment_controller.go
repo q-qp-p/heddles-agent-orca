@@ -897,6 +897,7 @@ func (r *AgentDeploymentReconciler) buildDeploymentRouterConfig( //nolint:gocycl
 		SelectorName:               selector.Name,
 		DisableClarify:             agent.Spec.DisableClarify,
 		LocalTools:                 agent.Spec.Runtime.LocalTools,
+		TelemetryThinkingMode:      harnessParseOptions(agent).ThinkingMode,
 		Providers:                  providers,
 		Strategy:                   routing.Strategy,
 		Switchyard:                 routing.Switchyard,

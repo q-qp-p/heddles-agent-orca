@@ -266,6 +266,7 @@ func main() { //nolint:gocyclo
 	openAIMux.HandleFunc("/v1/state/", r.HandleState)
 	openAIMux.HandleFunc("/v1/boards", r.HandleBoards)
 	openAIMux.HandleFunc("/v1/boards/", r.HandleBoards)
+	openAIMux.HandleFunc("/v1/trace-events", r.HandleTraceEvents)
 	openAIMux.HandleFunc("/mcp", r.HandleMCP)
 	openAIMux.HandleFunc("/healthz", handleHealthz)
 	// Internal endpoint for the operator to subscribe to real-time token streaming.

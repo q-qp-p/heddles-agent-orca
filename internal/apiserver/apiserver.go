@@ -171,6 +171,8 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) { //noli
 		s.createAgentRun(w, r, caller, namespace)
 	case r.Method == http.MethodGet && len(parts) == 2:
 		s.getAgentRun(w, r, namespace, parts[1])
+	case r.Method == http.MethodGet && len(parts) == 3 && parts[2] == "verify-caller":
+		s.verifyRunCaller(w, r, caller, namespace, parts[1])
 	case r.Method == http.MethodPost && len(parts) == 3 && parts[2] == "handoff":
 		s.handoffAgentRun(w, r, namespace, parts[1])
 	case r.Method == http.MethodPost && len(parts) == 3 && parts[2] == "clarify":
@@ -226,6 +228,50 @@ func (s *Server) handleAgentRun(w http.ResponseWriter, r *http.Request) { //noli
 	default:
 		http.Error(w, "not found", http.StatusNotFound)
 	}
+}
+
+// verifyRunCaller confirms that the authenticated ServiceAccount caller owns
+// the named AgentRun in namespace (matching run.Spec.AgentRef's ServiceAccount).
+// Unlike /identity/caller, this check does not require agent boards to be
+// enabled and works for board-isolated, single-shot, and workflow sandboxes.
+func (s *Server) verifyRunCaller(w http.ResponseWriter, r *http.Request, caller, namespace, name string) {
+	rest, ok := strings.CutPrefix(caller, "system:serviceaccount:")
+	if !ok {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	callerNS, callerSA, ok := strings.Cut(rest, ":")
+	if !ok || callerNS != namespace || callerSA == "" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	var run agentorcav1alpha1.AgentRun
+	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &run); err != nil {
+		if !apierrors.IsNotFound(err) {
+			http.Error(w, "failed to look up run", http.StatusInternalServerError)
+			return
+		}
+		er, found, eerr := s.getExecutionRunAsCRD(r.Context(), namespace, name)
+		if eerr != nil {
+			http.Error(w, "failed to look up run", http.StatusInternalServerError)
+			return
+		}
+		if !found {
+			http.Error(w, "run not found", http.StatusNotFound)
+			return
+		}
+		run = *er
+	}
+	var agent agentorcav1alpha1.Agent
+	if err := s.crdClient.Get(r.Context(), client.ObjectKey{Namespace: namespace, Name: run.Spec.AgentRef}, &agent); err != nil {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if callerSA != agentServiceAccount(&agent) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // createAgentRun deserializes an AgentRun from the request body and creates it.
