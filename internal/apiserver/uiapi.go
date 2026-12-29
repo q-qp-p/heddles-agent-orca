@@ -289,6 +289,7 @@ func (s *UIServer) Handler() http.Handler {
 	mux.HandleFunc("/api/system/status", s.handleSystemStatus)
 	mux.HandleFunc("/api/system/alerts", s.handleAlerts)
 	mux.HandleFunc("/api/runs/history", s.handleListRunHistory)
+	mux.HandleFunc("/api/runs/page", s.handleListRunPage)
 	mux.HandleFunc("/api/routing/recommendations", s.handleListRecommendations)
 	mux.HandleFunc("/api/routing/recommendations/", s.handleRecommendationAction)
 	mux.HandleFunc("/api/routing/benchmarks", s.handleListBenchmarks)

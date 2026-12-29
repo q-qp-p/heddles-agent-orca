@@ -845,16 +845,30 @@ export interface RunHistoryQuery {
   namespace?: string
 }
 
-/** Fetch paginated, filtered historical runs from PostgreSQL archival store. */
-export async function listRunHistory(opts: RunHistoryQuery = {}): Promise<RunHistoryResponse> {
+export interface RunPageQuery extends RunHistoryQuery {
+  source?: '' | 'live' | 'archived'
+  startedBy?: '' | 'people' | 'schedule'
+}
+
+export type RunPageRow = RunHistorySummary & { source: 'live' | 'archived'; trigger?: string }
+
+export interface RunPageResponse {
+  runs: RunPageRow[]
+  total: number
+  limit: number
+  offset: number
+  historyConfigured: boolean
+  /** Set when past runs could not be read; `runs` then lists only live ones. */
+  historyError?: string
+}
+
+/** Fetch one page of runs, newest first, live and past together. */
+export async function listRunPage(opts: RunPageQuery = {}): Promise<RunPageResponse> {
   const params = new URLSearchParams()
-  if (opts.limit) params.set('limit', String(opts.limit))
-  if (opts.offset) params.set('offset', String(opts.offset))
-  if (opts.phase) params.set('phase', opts.phase)
-  if (opts.agentRef) params.set('agentRef', opts.agentRef)
-  if (opts.search) params.set('search', opts.search)
-  if (opts.namespace) params.set('namespace', opts.namespace)
-  const res = await apiFetch(`/api/runs/history?${params}`)
+  for (const [key, value] of Object.entries(opts)) {
+    if (value) params.set(key, String(value))
+  }
+  const res = await apiFetch(`/api/runs/page?${params}`)
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
 }

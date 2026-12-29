@@ -83,11 +83,11 @@ test.describe('History tab', () => {
     const crashes: string[] = []
     page.on('pageerror', (e) => crashes.push(String(e)))
 
-    await page.route('**/api/runs/history*', async (route) => {
+    await page.route('**/api/runs/page*', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ runs: null, total: 0, limit: 50, offset: 0 }),
+        body: JSON.stringify({ runs: null, total: 0, limit: 10, offset: 0, historyConfigured: true }),
       })
     })
     await page.route('**/api/system/status*', async (route) => {
@@ -105,7 +105,6 @@ test.describe('History tab', () => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
     })
 
-    await page.route(/\/api\/runs\?/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }))
     await page.goto('/runs')
     await page.waitForTimeout(1500)
 
@@ -463,7 +462,13 @@ test.describe('History → detail navigation', () => {
         metrics: { requestCount24h: 1, p50LatencyMs: 10, p95LatencyMs: 20, p99LatencyMs: 30, tokenThroughput: 0, egressPublished: 0, egressFailed: 0 }, alerts: [] }),
     }))
     await page.route('**/api/system/alerts*', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }))
-    await page.route(/\/api\/runs\?/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }))
+    await page.route('**/api/runs/page*', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        runs: [{ name: 'run-1', namespace: 'default', agentRef: 'my-agent', phase: 'Succeeded', spendUSD: '0.0123', source: 'archived' }],
+        total: 1, limit: 10, offset: 0, historyConfigured: true,
+      }),
+    }))
 
     await page.goto('/runs')
     // Past runs only: a run that is also still live would open the live view.

@@ -102,6 +102,7 @@ var probePaths = map[string]bool{
 	"/openapi.json":      true,
 	"/api/system/status": true,
 	"/api/runs/history":  true,
+	"/api/runs/page":     true,
 }
 
 // isStreamingPath reports whether a request path is a long-lived SSE stream whose

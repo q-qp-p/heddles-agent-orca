@@ -15,8 +15,7 @@ import type {
   TraceEntry,
 } from '../api/sse'
 
-const mockListRuns = vi.fn()
-const mockListRunHistory = vi.fn()
+const mockListRunPage = vi.fn()
 const mockGetRun = vi.fn()
 const mockGetRunHistoryDetail = vi.fn()
 const mockGetCosts = vi.fn()
@@ -28,8 +27,7 @@ vi.mock('../api/sse', async () => {
   const actual = await vi.importActual<typeof import('../api/sse')>('../api/sse')
   return {
     ...actual,
-    listRuns: (...args: unknown[]) => mockListRuns(...args),
-    listRunHistory: (...args: unknown[]) => mockListRunHistory(...args),
+    listRunPage: (...args: unknown[]) => mockListRunPage(...args),
     getRun: (...args: unknown[]) => mockGetRun(...args),
     getRunHistoryDetail: (...args: unknown[]) => mockGetRunHistoryDetail(...args),
     getCosts: (...args: unknown[]) => mockGetCosts(...args),
@@ -124,7 +122,7 @@ afterEach(() => {
 
 describe('PR 3 mobile monitoring & data views (390px phone)', () => {
   it('RunsView collapses filters to [Search] [Filters] and renders mobile cards with sub-runs', async () => {
-    mockListRuns.mockResolvedValue([
+    const liveRows = [
       {
         name: 'run-parent',
         namespace: 'team-a',
@@ -147,11 +145,14 @@ describe('PR 3 mobile monitoring & data views (390px phone)', () => {
         startTime: '2026-12-25T12:01:00Z',
         completionTime: '2026-12-25T12:01:18Z',
       },
-    ])
-    mockListRunHistory.mockResolvedValue({
+    ].map((r) => ({ ...r, source: 'live' }))
+    mockListRunPage.mockResolvedValue({
+      historyConfigured: true,
       runs: [
+        ...liveRows,
         {
           name: 'run-old',
+          source: 'archived',
           namespace: 'team-a',
           agentRef: 'triage-agent',
           phase: 'Failed',
@@ -162,8 +163,8 @@ describe('PR 3 mobile monitoring & data views (390px phone)', () => {
           completionTime: '2026-12-24T10:02:00Z',
         },
       ],
-      total: 1,
-      limit: 50,
+      total: 3,
+      limit: 10,
       offset: 0,
     })
 

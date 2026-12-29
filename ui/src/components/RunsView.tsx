@@ -1,8 +1,8 @@
 /**
  * RunsView — one table for every run: live runs (AgentRun resources in the
- * cluster) merged with archived runs (read from PostgreSQL). The two are
- * different data sources, so they are fetched separately and merged here; when
- * a run is in both, the live copy wins. Filters: search, status, agent, source.
+ * cluster) and archived runs (read from PostgreSQL). The server merges, filters
+ * and pages them, so only the rows on screen are fetched; when a run is in both,
+ * it is listed as live. Filters: search, status, agent, source.
  * Clicking a row opens the live or the archived detail view for that run.
  *
  * Honours better-layout §5 (progressive disclosure — filter bar collapses on
@@ -11,12 +11,7 @@
  * better-typography §11 (tabular-nums for stable numeric columns).
  */
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react'
-import {
-  listRunHistory,
-  listRuns,
-  type AgentRunSummary,
-  type RunHistorySummary,
-} from '../api/sse'
+import { listRunPage, type RunPageRow } from '../api/sse'
 import { StatusBadge } from './StatusBadge'
 import { DESIGN, ds } from '../lib/designSystem'
 import { Icon, ICON } from '../lib/icons'
@@ -27,8 +22,6 @@ import { nestRuns } from '../lib/runTree'
 import { duration, timeAgo } from '../lib/time'
 
 const PAGE_SIZES = [10, 20, 50, 100]
-/** The most rows one history request returns (the server caps `limit` here). */
-const HISTORY_CHUNK = 200
 const PHASE_OPTIONS = ['', 'Pending', 'Running', 'Succeeded', 'Failed', 'HandedOff', 'WaitingForInput']
 
 type SortKey = 'request' | 'agent' | 'status' | 'cost' | 'started' | 'duration'
@@ -39,7 +32,7 @@ type SourceFilter = '' | RunSource
 type StartedByFilter = '' | 'people' | 'schedule'
 
 /** A run from either source, tagged with where it came from. */
-type RunRow = RunHistorySummary & { source: RunSource; trigger?: string }
+type RunRow = RunPageRow
 
 interface Props {
   /** Open a run's detail view: the live view or the archived one. */
@@ -52,15 +45,12 @@ interface Props {
 
 export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }: Props) {
   const { isPhone } = useViewport()
-  const [live, setLive] = useState<AgentRunSummary[]>([])
-  const [liveError, setLiveError] = useState<string | null>(null)
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('')
   const [startedBy, setStartedBy] = useState<StartedByFilter>('')
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0])
   const [pageIndex, setPageIndex] = useState(0)
-  /** The newest archived runs, as far back as the current page needs. */
-  const [history, setHistory] = useState<{ runs: RunHistorySummary[]; total: number }>({ runs: [], total: 0 })
+  const [page, setPage] = useState<{ runs: RunRow[]; total: number }>({ runs: [], total: 0 })
   const [filters, setFilters] = useState({ phase: '', agentRef: initialAgent, search: '' })
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -70,60 +60,33 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
   const [sortDir, setSortDir] = useState<SortDir>('desc')
 
   // A response for a page or filter the user has since left is dropped.
-  const query = JSON.stringify([pageIndex, pageSize, filters, namespace])
+  const query = JSON.stringify([pageIndex, pageSize, filters, sourceFilter, startedBy, namespace])
   const latestQuery = useRef(query)
   latestQuery.current = query
 
   const load = useCallback(async () => {
     setLoading(true)
     setError(null)
-    let liveRuns: AgentRunSummary[] = []
-    let liveFailure: string | null = null
     try {
-      liveRuns = await listRuns(namespace)
-    } catch (e: any) {
-      liveFailure = e?.message ?? String(e)
-    }
-    try {
-      // Live and archived runs are paged together, so read the archive from the
-      // newest run through the end of this page. Archived copies of live runs
-      // are dropped when merging, hence the extra liveRuns.length.
-      const needed = (pageIndex + 1) * pageSize + liveRuns.length
-      const rows: RunHistorySummary[] = []
-      let total = 0
-      let received = 0
-      do {
-        const data = await listRunHistory({
-          limit: Math.min(HISTORY_CHUNK, needed - rows.length),
-          offset: rows.length,
-          phase: filters.phase,
-          agentRef: filters.agentRef,
-          search: filters.search,
-          namespace,
-        })
-        // An older/empty archive may serialize `runs` as null.
-        const batch = data.runs ?? []
-        received = batch.length
-        rows.push(...batch)
-        total = data.total
-      } while (received > 0 && rows.length < needed && rows.length < total)
+      // The server merges live and past runs and returns just this page.
+      const data = await listRunPage({
+        limit: pageSize,
+        offset: pageIndex * pageSize,
+        phase: filters.phase,
+        agentRef: filters.agentRef,
+        search: filters.search,
+        source: sourceFilter,
+        startedBy,
+        namespace,
+      })
       if (latestQuery.current !== query) return
-      setNotConfigured(false)
-      setHistory({ runs: rows, total })
+      setNotConfigured(!data.historyConfigured)
+      setError(data.historyError ?? null)
+      setPage({ runs: data.runs ?? [], total: data.total })
     } catch (e: any) {
       if (latestQuery.current !== query) return
-      const msg = e?.message ?? String(e)
-      // 503 with "not configured" body means the PostgreSQL archive is not wired.
-      if (msg.includes('503') || msg.includes('not configured')) {
-        setNotConfigured(true)
-        setError(null)
-      } else {
-        setNotConfigured(false)
-        setError(msg)
-      }
+      setError(e?.message ?? String(e))
     }
-    if (!liveFailure) setLive(liveRuns)
-    setLiveError(liveFailure)
     setLoading(false)
     setLastSynced(new Date())
   }, [query])
@@ -153,42 +116,12 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
     void load()
   }
 
-  const archived = history.runs
-
-  // Merge both sources. Archived rows are already filtered by the server; live
-  // rows are filtered here with the same criteria. A run present in both is
-  // shown once, as live (even when the filters hide the live copy).
-  const runs = useMemo<RunRow[]>(() => {
-    const phase = filters.phase
-    const agent = filters.agentRef.trim().toLowerCase()
-    const search = filters.search.trim().toLowerCase()
-    const liveRows: RunRow[] = live
-      .filter((r) => (!phase || r.phase === phase)
-        && (!agent || r.agentRef.toLowerCase().includes(agent))
-        && (!search || r.name.toLowerCase().includes(search) || (r.input ?? '').toLowerCase().includes(search))
-        && (startedBy === '' || (startedBy === 'schedule') === (r.trigger === 'schedule')))
-      .map((r) => ({ ...r, source: 'live' as const }))
-    const allLiveKeys = new Set(live.map((r) => `${r.namespace}/${r.name}`))
-    // Archived runs do not record how they started, so they are not "scheduled".
-    const archivedRows: RunRow[] = archived
-      .filter((r) => !allLiveKeys.has(`${r.namespace}/${r.name}`) && startedBy !== 'schedule')
-      .map((r) => ({ ...r, source: 'archived' as const }))
-    return [...liveRows, ...archivedRows].filter((r) => !sourceFilter || r.source === sourceFilter)
-  }, [live, archived, filters, sourceFilter, startedBy])
-
-  // Pages are cut newest first. A live run with no start time has only just
-  // been created, so it counts as the newest.
-  const pageRuns = useMemo(() => {
-    const startedAt = (r: RunRow) =>
-      r.startTime ? new Date(r.startTime).getTime() : r.source === 'live' ? Number.MAX_SAFE_INTEGER : 0
-    const start = pageIndex * pageSize
-    return [...runs].sort((a, b) => startedAt(b) - startedAt(a)).slice(start, start + pageSize)
-  }, [runs, pageIndex, pageSize])
+  const runs = page.runs
 
   // Sort the current page's rows (local sort — better for responsiveness than
   // re-querying the server for a column click).
   const sorted = useMemo(() => {
-    const rows = [...pageRuns]
+    const rows = [...runs]
     const dir = sortDir === 'asc' ? 1 : -1
     rows.sort((a, b) => {
       let av: string | number, bv: string | number
@@ -218,7 +151,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
       return av === bv ? 0 : String(av) > String(bv) ? dir : -dir
     })
     return rows
-  }, [pageRuns, sortKey, sortDir])
+  }, [runs, sortKey, sortDir])
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) {
@@ -244,11 +177,8 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
     (sourceFilter ? 1 : 0) +
     (startedBy ? 1 : 0) +
     (filters.agentRef.trim() ? 1 : 0)
-  const archivedShown = runs.filter((r) => r.source === 'archived').length
-  const liveShown = runs.length - archivedShown
-  const noArchived = sourceFilter === 'live' || startedBy === 'schedule'
-  const total = liveShown + (noArchived ? 0 : Math.max(history.total - (archived.length - archivedShown), archivedShown))
-  const firstRun = !loading && !filtered && !notConfigured && !error && !liveError && runs.length === 0
+  const total = page.total
+  const firstRun = !loading && !filtered && !notConfigured && !error && total === 0 && runs.length === 0
 
   const totalPages = Math.ceil(total / pageSize)
   const currentPage = totalPages > 0 ? pageIndex + 1 : 0
@@ -266,8 +196,8 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
     setTimeout(() => void load(), 0)
   }
 
-  // Both sources failed: nothing to show. One failing is reported inline below.
-  if (error && liveError && !loading) {
+  // Nothing to show. A partial failure is reported inline below.
+  if (error && runs.length === 0 && !loading) {
     return (
       <div style={s.empty}>
         <Icon icon={ICON.warning} size={36} ariaHidden style={{ color: 'var(--ds-error)' }} />
@@ -294,8 +224,7 @@ export function RunsView({ onNavigateToRun, namespace = '', initialAgent = '' }:
           can turn on run history by connecting a database (<code style={s.code}>PG_DSN</code> on the operator).
         </div>
       )}
-      {error && <div role="alert" style={s.note}>Could not load past runs: {error}</div>}
-      {liveError && <div role="alert" style={s.note}>Could not load live runs: {liveError}</div>}
+      {error && <div role="alert" style={s.note}>Could not load all runs: {error}</div>}
       {firstRun ? (
         <EmptyState icon={ICON.runs} title="No runs yet">
           Runs appear here once an agent has been started. Open Agents, pick a published agent and send it a message to create your first run.

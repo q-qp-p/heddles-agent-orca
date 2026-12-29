@@ -225,6 +225,17 @@ test.describe('Mobile Monitoring & Data Views (390x844 touch)', () => {
       if (p === '/api/runs') {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(liveRuns) })
       }
+      if (p === '/api/runs/page') {
+        const rows = [
+          ...liveRuns.map((r) => ({ ...r, source: 'live' })),
+          ...archivedRuns.map((r) => ({ ...r, source: 'archived' })),
+        ]
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ runs: rows, total: rows.length, limit: 10, offset: 0, historyConfigured: true }),
+        })
+      }
       if (p === '/api/runs/history') {
         return route.fulfill({
           status: 200,

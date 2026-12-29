@@ -250,6 +250,7 @@ async function mockApi(page: Page, theme: 'dark' | 'light' = 'dark') {
     if (p === '/api/boards') return json(route, [])
     if (p === '/api/my/runs') return json(route, { scope: 'user', userId: 'ada', runs: [] })
     if (p === '/api/runs/history') return json(route, { runs: [], nextCursor: '' })
+    if (p === '/api/runs/page') return json(route, { runs: [], total: 0, limit: 10, offset: 0, historyConfigured: true })
     if (p === '/api/system/status') {
       return json(route, { stateConfigured: true, runHistoryConfigured: true, version: '0.22.1', subsystems: [], modelProviders: [], metrics: { requestCount24h: 0, p50LatencyMs: 0, p95LatencyMs: 0, p99LatencyMs: 0, tokenThroughput: 0, egressPublished: 0, egressFailed: 0, samples: [] }, alerts: [] })
     }

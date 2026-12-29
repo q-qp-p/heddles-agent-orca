@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The Runs screen fetches only the page it shows. Before, every refresh listed every AgentRun in the cluster and read as many archived runs again. New `GET /api/runs/page` merges, filters and pages live and archived runs on the server.
+
 ### Changed
 - A federated tenant now also admits a user who is in a group listed in its `spec.roles`, at browser login and with bearer tokens, so one user can belong to several tenants of the same identity provider. `spec.roles.defaultRole` alone does not admit anyone. A bearer request names the tenant to act in with the `X-Orca-Tenant` header. The tenant switcher only offers, besides the current tenant, tenants of the same issuer. Check that each tenant's role lists name only groups whose members belong in it.
 - A finished AgentRun's NetworkPolicies are now deleted once none of their pods is running, instead of staying until the AgentRun is deleted. On upgrade the operator clears the ones left by earlier runs.

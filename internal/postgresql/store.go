@@ -115,6 +115,11 @@ type HistoryQuery struct {
 	// IncludeEval lists the runs of evaluation experiments too. The zero value
 	// leaves them out: they are not production traffic.
 	IncludeEval bool
+	// AgentContains keeps runs whose agent name holds this text, ignoring case.
+	AgentContains string
+	// ExcludeKeys leaves out these runs ("namespace/name"), so a caller that
+	// lists some runs from another source neither repeats nor counts them.
+	ExcludeKeys []string
 }
 
 // HistoryInputChars is how much of a run's input a list carries. It leaves room
@@ -381,6 +386,17 @@ func queryHistory(ctx context.Context, tx dbtx, scope string, q HistoryQuery) (*
 	if q.AgentRef != "" {
 		where = append(where, fmt.Sprintf("agent_ref = $%d", paramN))
 		args = append(args, q.AgentRef)
+		paramN++
+	}
+	if q.AgentContains != "" {
+		where = append(where, fmt.Sprintf("agent_ref ILIKE $%d", paramN))
+		args = append(args, "%"+strings.ReplaceAll(q.AgentContains, "%", "\\%")+"%")
+		paramN++
+	}
+	if len(q.ExcludeKeys) > 0 {
+		// Kubernetes names hold neither "/" nor ",", so one parameter carries the list.
+		where = append(where, fmt.Sprintf("(namespace || '/' || name) <> ALL(string_to_array($%d, ','))", paramN))
+		args = append(args, strings.Join(q.ExcludeKeys, ","))
 		paramN++
 	}
 	if len(q.Namespaces) > 0 {

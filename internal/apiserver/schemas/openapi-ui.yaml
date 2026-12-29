@@ -1243,6 +1243,55 @@ paths:
             application/json: { schema: { $ref: '#/components/schemas/RunHistoryResponse' } }
         '503':
           description: Run archival not configured
+  /api/runs/page:
+    get:
+      tags: [runs]
+      summary: One page of runs, newest first, from the cluster and the archive together
+      parameters:
+        - in: query
+          name: limit
+          schema: { type: integer, default: 10, maximum: 200 }
+        - in: query
+          name: offset
+          schema: { type: integer, default: 0 }
+        - in: query
+          name: phase
+          schema: { type: string }
+        - in: query
+          name: agentRef
+          schema: { type: string }
+          description: Case-insensitive substring of the agent name
+        - in: query
+          name: search
+          schema: { type: string }
+          description: Case-insensitive substring of the run name or input
+        - in: query
+          name: source
+          schema: { type: string, enum: [live, archived] }
+        - in: query
+          name: startedBy
+          schema: { type: string, enum: [people, schedule] }
+        - in: query
+          name: namespace
+          schema: { type: string }
+          description: Namespace filter (ignored when tenant-scoped)
+        - in: query
+          name: includeEval
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: The page, and how many runs match
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs: { type: array, items: { type: object } }
+                  total: { type: integer }
+                  limit: { type: integer }
+                  offset: { type: integer }
+                  historyConfigured: { type: boolean }
+                  historyError: { type: string }
   /api/runs/history/{namespace}/{name}:
     get:
       tags: [runs]
