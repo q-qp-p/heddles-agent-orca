@@ -217,6 +217,16 @@ func findInviteByToken(invites map[string]storedInvite, token string) (string, s
 	return "", storedInvite{}, false
 }
 
+// inviteManagedBy reports whether caller may list or revoke inv: only invites
+// that join the caller's active tenant. Invites that create a new tenant are
+// never managed through the tenant invite API.
+func inviteManagedBy(caller *TenantIdentity, inv storedInvite) bool {
+	if caller == nil || caller.TenantName == "" || inv.NewTenant {
+		return false
+	}
+	return inv.Tenant == caller.TenantName
+}
+
 func (s *UIServer) handleTenantInvitesCollection(w http.ResponseWriter, r *http.Request) {
 	if !requireRole(w, r, tenancy.RoleAdmin) {
 		return
@@ -241,8 +251,7 @@ func (s *UIServer) listTenantInvites(w http.ResponseWriter, r *http.Request) {
 	id, _ := TenantFromContext(r.Context())
 	out := make([]inviteSummary, 0, len(invites))
 	for _, inv := range invites {
-		// Tenant-scoped admins see invites for their own tenant or invites they created.
-		if id != nil && id.TenantName != "" && !inv.NewTenant && inv.Tenant != id.TenantName {
+		if !inviteManagedBy(id, inv) {
 			continue
 		}
 		out = append(out, inv.summary(now))
@@ -303,25 +312,39 @@ func (s *UIServer) createTenantInvite(w http.ResponseWriter, r *http.Request) {
 	caller, _ := TenantFromContext(r.Context())
 	var targetTenantNS string
 	targetTenant := strings.TrimSpace(req.Tenant)
-	if !req.NewTenant {
-		if targetTenant == "" && caller != nil {
-			targetTenant = caller.TenantName
-		}
-		if targetTenant == "" {
-			jsonError(w, "tenant is required unless newTenant is true", http.StatusBadRequest)
-			return
-		}
-		tc, err := s.findTenantConfigByName(r.Context(), targetTenant)
-		if err != nil {
-			jsonError(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if tc == nil {
-			jsonError(w, fmt.Sprintf("tenant %q not found", targetTenant), http.StatusNotFound)
-			return
-		}
-		targetTenantNS = tc.Namespace
+	// Invites are managed for the caller's active tenant only. Invites that
+	// provision a new tenant are not available through this endpoint.
+	if req.NewTenant {
+		jsonError(w, "invites that create a new tenant are not available", http.StatusForbidden)
+		return
 	}
+	if caller == nil || caller.TenantName == "" {
+		jsonError(w, "an active tenant is required to create invites", http.StatusForbidden)
+		return
+	}
+	if targetTenant == "" {
+		targetTenant = caller.TenantName
+	}
+	if targetTenant != caller.TenantName {
+		jsonError(w, "invites can only be created for your active tenant", http.StatusForbidden)
+		return
+	}
+	tc, err := s.findTenantConfigByName(r.Context(), targetTenant)
+	if err != nil {
+		jsonError(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if tc == nil {
+		jsonError(w, fmt.Sprintf("tenant %q not found", targetTenant), http.StatusNotFound)
+		return
+	}
+	// A same-named TenantConfig that is a different tenant is not the
+	// caller's active tenant.
+	if tid := tc.Status.TenantID; caller.TenantID != "" && tid != "" && tid != caller.TenantID {
+		jsonError(w, "invites can only be created for your active tenant", http.StatusForbidden)
+		return
+	}
+	targetTenantNS = tc.Namespace
 
 	invID, rawToken, err := generateInviteToken()
 	if err != nil {
@@ -382,7 +405,9 @@ func (s *UIServer) handleTenantInviteItem(w http.ResponseWriter, r *http.Request
 		return
 	}
 	inv, ok := invites[invID]
-	if !ok {
+	caller, _ := TenantFromContext(r.Context())
+	if !ok || !inviteManagedBy(caller, inv) {
+		// Invites of other tenants are indistinguishable from missing ones.
 		jsonError(w, "invite not found", http.StatusNotFound)
 		return
 	}

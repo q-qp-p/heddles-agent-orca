@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -174,27 +175,21 @@ func TestInviteJoinExistingTenantLifecycle(t *testing.T) {
 func TestInviteProvisionPersonalTenantAndRevoke(t *testing.T) {
 	s, k8s := newTestInviteServer(t)
 	handler := s.Handler()
-	adminID := &TenantIdentity{UserID: "admin@example.com", Roles: tenancy.RoleAdmin.Expand()}
 	newUserID := &TenantIdentity{UserID: "alice.dev@example.com"}
 
-	// Create personal workspace invite.
-	req := httptest.NewRequest(http.MethodPost, "/api/tenants/invites", bytes.NewBufferString(`{"newTenant":true,"budgetPerDayUSD":"5.00"}`))
-	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
-	}
-	var created struct {
+	// Invites that create a workspace can no longer be minted through the
+	// API; seed one directly to keep covering the accept path.
+	created := struct {
 		Invite inviteSummary `json:"invite"`
 		Token  string        `json:"token"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &created)
+	}{Token: "tok-personal-1"}
+	created.Invite.ID = "inv_personal1"
+	seedInvite(t, s, storedInvite{ID: created.Invite.ID, TokenHash: hashInviteToken(created.Token), NewTenant: true, BudgetPerDayUSD: "5.00", Role: "admin", MaxUses: 1, ExpiresAt: time.Now().Add(time.Hour).UTC().Format(time.RFC3339)})
 
 	// Accept provisions Namespace + ResourceQuota + TenantConfig.
-	req = httptest.NewRequest(http.MethodPost, "/api/invites/"+created.Token+"/accept", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/invites/"+created.Token+"/accept", nil)
 	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, newUserID))
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on personal accept, got %d: %s", rec.Code, rec.Body.String())
@@ -223,31 +218,107 @@ func TestInviteProvisionPersonalTenantAndRevoke(t *testing.T) {
 		t.Fatalf("unexpected provisioned TenantConfig: %+v", tc.Spec)
 	}
 
-	// Create another invite and revoke it before use.
-	req = httptest.NewRequest(http.MethodPost, "/api/tenants/invites", bytes.NewBufferString(`{"newTenant":true}`))
-	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	var inv2 struct {
-		Invite inviteSummary `json:"invite"`
-		Token  string        `json:"token"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &inv2)
+}
 
-	req = httptest.NewRequest(http.MethodDelete, "/api/tenants/invites/"+inv2.Invite.ID, nil)
-	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, adminID))
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+func seedInvite(t *testing.T, s *UIServer, inv storedInvite) {
+	t.Helper()
+	sec, invites, err := s.loadInvitesSecret(context.Background())
+	if err != nil {
+		t.Fatalf("load invites: %v", err)
+	}
+	invites[inv.ID] = inv
+	if err := s.saveInvitesSecret(context.Background(), sec, invites); err != nil {
+		t.Fatalf("save invites: %v", err)
+	}
+}
+
+func inviteTenantConfig(name string) *agentorcav1alpha1.TenantConfig {
+	return &agentorcav1alpha1.TenantConfig{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: name},
+		Spec: agentorcav1alpha1.TenantConfigSpec{
+			AuthMode:          "federated",
+			AllowedNamespaces: []string{name},
+			Federated:         &agentorcav1alpha1.FederatedAuthConfig{IssuerURL: "https://idp.example.com", ClientID: "agent-orca"},
+		},
+	}
+}
+
+func inviteReq(t *testing.T, h http.Handler, method, path, body string, id *TenantIdentity) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
+	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, id))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestInviteAPIIsScopedToActiveTenant(t *testing.T) {
+	s, _ := newTestInviteServer(t, inviteTenantConfig("team-a"), inviteTenantConfig("team-b"))
+	h := s.Handler()
+	adminA := &TenantIdentity{TenantName: "team-a", Namespace: "team-a", UserID: "a@example.com", Roles: tenancy.RoleAdmin.Expand()}
+	adminB := &TenantIdentity{TenantName: "team-b", Namespace: "team-b", UserID: "b@example.com", Roles: tenancy.RoleAdmin.Expand()}
+	exp := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	seedInvite(t, s, storedInvite{ID: "inv_b", TokenHash: "h1", Tenant: "team-b", TenantNamespace: "team-b", Role: "admin", MaxUses: 1, ExpiresAt: exp})
+	seedInvite(t, s, storedInvite{ID: "inv_new", TokenHash: "h2", NewTenant: true, Role: "admin", MaxUses: 1, ExpiresAt: exp})
+
+	// POST: another tenant, a new tenant, and an empty active tenant are refused.
+	for name, tc := range map[string]struct {
+		body string
+		id   *TenantIdentity
+	}{
+		"other tenant":               {`{"tenant":"team-b","role":"admin"}`, adminA},
+		"new tenant":                 {`{"newTenant":true}`, adminA},
+		"new tenant with tenant set": {`{"newTenant":true,"tenant":"team-a"}`, adminA},
+		"no active tenant":           {`{"tenant":"team-a"}`, &TenantIdentity{UserID: "x@example.com", Roles: tenancy.RoleAdmin.Expand()}},
+	} {
+		if rec := inviteReq(t, h, http.MethodPost, "/api/tenants/invites", tc.body, tc.id); rec.Code != http.StatusForbidden {
+			t.Errorf("POST %s: expected 403, got %d: %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	_, invites, _ := s.loadInvitesSecret(context.Background())
+	if len(invites) != 2 {
+		t.Fatalf("refused POSTs must not store invites, have %d", len(invites))
+	}
+
+	// POST for the active tenant still works, with or without naming it.
+	for _, body := range []string{`{"role":"builder"}`, `{"tenant":"team-a","role":"builder"}`} {
+		if rec := inviteReq(t, h, http.MethodPost, "/api/tenants/invites", body, adminA); rec.Code != http.StatusCreated {
+			t.Errorf("POST %s: expected 201, got %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// GET: only the caller's own tenant's invites, never other tenants' or workspace invites.
+	rec := inviteReq(t, h, http.MethodGet, "/api/tenants/invites", "", adminA)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on revoke, got %d", rec.Code)
+		t.Fatalf("GET: %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "inv_b") || strings.Contains(rec.Body.String(), "inv_new") {
+		t.Fatalf("GET leaked invites of other tenants: %s", rec.Body.String())
+	}
+	var list struct {
+		Invites []inviteSummary `json:"invites"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &list)
+	if len(list.Invites) != 2 {
+		t.Fatalf("expected the 2 invites of team-a, got %d", len(list.Invites))
+	}
+	if rec := inviteReq(t, h, http.MethodGet, "/api/tenants/invites", "", &TenantIdentity{UserID: "x@example.com", Roles: tenancy.RoleAdmin.Expand()}); strings.Contains(rec.Body.String(), "inv_") {
+		t.Fatalf("GET without an active tenant must list nothing: %s", rec.Body.String())
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/api/invites/"+inv2.Token+"/accept", nil)
-	req = req.WithContext(context.WithValue(req.Context(), tenantIdentityKey, newUserID))
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusGone {
-		t.Fatalf("expected 410 on revoked invite, got %d", rec.Code)
+	// DELETE: other tenant's and workspace invites are not revocable by team-a.
+	for _, id := range []string{"inv_b", "inv_new", "inv_missing"} {
+		if rec := inviteReq(t, h, http.MethodDelete, "/api/tenants/invites/"+id, "", adminA); rec.Code != http.StatusNotFound {
+			t.Errorf("DELETE %s: expected 404, got %d", id, rec.Code)
+		}
+	}
+	_, invites, _ = s.loadInvitesSecret(context.Background())
+	if invites["inv_b"].Revoked || invites["inv_new"].Revoked {
+		t.Fatal("refused DELETE must not revoke")
+	}
+	// The owning tenant can revoke its own invite.
+	if rec := inviteReq(t, h, http.MethodDelete, "/api/tenants/invites/inv_b", "", adminB); rec.Code != http.StatusOK {
+		t.Fatalf("own-tenant DELETE: expected 200, got %d", rec.Code)
 	}
 }
 
