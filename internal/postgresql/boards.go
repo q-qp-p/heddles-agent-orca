@@ -1060,6 +1060,31 @@ func (s *Store) ListBoardWakes(ctx context.Context, boardID string, limit int) (
 	return out, err
 }
 
+// ListActiveBoardWakes returns a board's pending and running wakes, newest
+// first, however many newer wake rows there are.
+func (s *Store) ListActiveBoardWakes(ctx context.Context, boardID string) ([]BoardWake, error) {
+	var out []BoardWake
+	err := s.scoped(ctx, func(tx dbtx, _ string) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT id, tenant_id, board_id, namespace, agent_name, trigger_msg_id, run_id, status, reason, created_at
+			FROM board_wakes WHERE board_id = $1 AND status IN ('pending', 'running')
+			ORDER BY created_at DESC LIMIT 500`, boardID)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		for rows.Next() {
+			var w BoardWake
+			if err := rows.Scan(&w.ID, &w.TenantID, &w.BoardID, &w.Namespace, &w.AgentName, &w.TriggerMsgID, &w.RunID, &w.Status, &w.Reason, &w.CreatedAt); err != nil {
+				return err
+			}
+			out = append(out, w)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
 // ListBoardsForMember lists boards the agent is a member of, newest activity first.
 func (s *Store) ListBoardsForMember(ctx context.Context, namespace, agent string, f BoardFilter) ([]Board, error) {
 	var out []Board

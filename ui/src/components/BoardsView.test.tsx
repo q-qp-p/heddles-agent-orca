@@ -196,6 +196,42 @@ describe('BoardsView', () => {
     })
   })
 
+  it('badges boards that have runs in flight in the list', async () => {
+    mockListBoards.mockResolvedValue([
+      { ...boardSummary, activeRunCount: 2 },
+      { ...boardSummary, id: 'brd-2', topic: 'Idle board', activeRunCount: 0 },
+    ])
+    renderBoards('/boards')
+    expect(await screen.findByText('Investigate checkout latency')).toBeInTheDocument()
+    expect(screen.getByText('2 active')).toBeInTheDocument()
+    expect(screen.getAllByText(/active$/)).toHaveLength(1)
+  })
+
+  it('shows runs in progress on the board, linked to the live run', async () => {
+    mockGetBoard.mockResolvedValue({
+      ...boardDetail,
+      members: [
+        boardDetail.members[0],
+        { ...boardDetail.members[1], activeWakeRunId: 'run-wake-bob-2' },
+      ],
+      wakes: [
+        { id: 'wk-2', agent: 'team-a/bob', namespace: 'team-a', agentName: 'bob', triggerMsgId: 'msg-2', runId: 'run-wake-bob-2', status: 'running', createdAt: '2026-12-07T06:03:00Z' },
+      ],
+    } satisfies BoardDetail)
+    renderBoards('/boards/team-a/brd-1')
+    const strip = await screen.findByTestId('active-runs')
+    expect(strip).toHaveTextContent('Active runs:')
+    expect(strip).not.toHaveTextContent('No runs in progress')
+    const link = strip.querySelector('a')
+    expect(link).toHaveTextContent('bob')
+    expect(link?.getAttribute('href')).toContain('run-wake-bob-2')
+  })
+
+  it('says no runs are in progress when every member is idle', async () => {
+    renderBoards('/boards/team-a/brd-1')
+    expect(await screen.findByTestId('active-runs')).toHaveTextContent('No runs in progress')
+  })
+
   it('shows verified messages, tamper warning, narrowed pills, wake pills, and receives live SSE updates', async () => {
     renderBoards('/boards/team-a/brd-1')
     expect(await screen.findByText('Found connection pool saturation on checkout-db.')).toBeInTheDocument()

@@ -31,6 +31,8 @@ export interface BoardSummary {
   idleSandboxTtlSec: number
   nextSeq: number
   memberCount: number
+  /** Members with a board-wake run in flight; absent on older servers. */
+  activeRunCount?: number
   createdAt: string
   updatedAt: string
   closedAt?: string

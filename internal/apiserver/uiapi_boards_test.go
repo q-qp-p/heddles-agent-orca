@@ -25,6 +25,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -242,6 +243,18 @@ func (m *uiMemBoardStore) ListBoardWakes(_ context.Context, boardID string, limi
 	out := append([]postgresql.BoardWake(nil), m.wakes[boardID]...)
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (m *uiMemBoardStore) ListActiveBoardWakes(_ context.Context, boardID string) ([]postgresql.BoardWake, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []postgresql.BoardWake
+	for _, w := range m.wakes[boardID] {
+		if w.Status == fleetPendingStatus || w.Status == "running" {
+			out = append(out, w)
+		}
 	}
 	return out, nil
 }
@@ -1072,5 +1085,45 @@ func TestUIBoards_OpenAPIDescribesAllEndpoints(t *testing.T) {
 		if _, ok := doc.Components.Schemas[name]; !ok {
 			t.Errorf("openapi-ui.yaml schema %s is not defined", name)
 		}
+	}
+}
+
+func TestUIBoards_ActiveRunsSurviveManyNewerWakes(t *testing.T) {
+	f := newUIBoardFixture(t)
+	f.store.mu.Lock()
+	f.store.members["brd-1"][0].ActiveWakeRunID = "run-long"
+	wakes := make([]postgresql.BoardWake, 0, 101)
+	for i := range 100 {
+		wakes = append(wakes, postgresql.BoardWake{ID: fmt.Sprintf("wake-%d", i), BoardID: "brd-1", Status: "coalesced"})
+	}
+	f.store.wakes["brd-1"] = append(wakes, postgresql.BoardWake{ID: "wake-long", BoardID: "brd-1", RunID: "run-long", Status: "running"})
+	f.store.mu.Unlock()
+
+	rec := f.do(f.viewer, http.MethodGet, "/api/boards?rootRunId=run-root-1", "")
+	var list struct {
+		Boards []uiBoardSummary `json:"boards"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Boards) != 1 || list.Boards[0].ActiveRunCount != 1 {
+		t.Errorf("list = %d %+v, want activeRunCount 1", rec.Code, list.Boards)
+	}
+
+	rec = f.do(f.viewer, http.MethodGet, "/api/boards/"+f.ns+"/brd-1", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("detail = %d", rec.Code)
+	}
+	var detail struct {
+		Board uiBoardSummary `json:"board"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.Board.ActiveRunCount != 1 {
+		t.Errorf("detail activeRunCount = %d, want 1", detail.Board.ActiveRunCount)
+	}
+	if !strings.Contains(rec.Body.String(), "run-long") || !strings.Contains(rec.Body.String(), "wake-long") {
+		t.Error("detail is missing the active wake that is older than the 100 recent rows")
 	}
 }

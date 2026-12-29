@@ -291,6 +291,26 @@ export function BoardsView() {
     return map
   }, [detail?.wakes])
 
+  // Runs in flight: one entry per member with an active wake. The run id and
+  // start time come from the matching running wake when one exists (a member's
+  // activeWakeRunId is a placeholder until the run is created).
+  const activeRuns = useMemo(() => {
+    return (detail?.members ?? [])
+      .filter((m) => Boolean(m.activeWakeRunId))
+      .map((m) => {
+        const wake = (detail?.wakes ?? []).find(
+          (w) => w.agent === m.agent && (w.status === 'running' || w.status === 'pending'),
+        )
+        return {
+          key: m.agent,
+          agentName: m.agentName,
+          namespace: wake?.namespace ?? m.namespace,
+          runId: wake?.runId,
+          since: wake?.createdAt,
+        }
+      })
+  }, [detail?.members, detail?.wakes])
+
   const availableNamespaces = useMemo(() => {
     const set = new Set<string>()
     for (const b of boards) set.add(b.namespace)
@@ -490,6 +510,11 @@ export function BoardsView() {
                       <span>{item.memberCount} {item.memberCount === 1 ? 'member' : 'members'}</span>
                     </div>
                     <div style={styles.boardRowStats}>
+                      {(item.activeRunCount ?? 0) > 0 && (
+                        <span style={styles.runningBadge} title="Members with a run starting or in progress">
+                          {item.activeRunCount} active
+                        </span>
+                      )}
                       <span>{item.wakeCount}/{item.maxWakes} wakes</span>
                       <span>{formatUSD(item.spentUsd)}</span>
                       <span>{timeAgo(item.updatedAt)}</span>
@@ -733,6 +758,30 @@ export function BoardsView() {
                   ))
                 )}
               </div>
+
+              {board.status !== 'closed' && (
+                <div style={styles.activeRunsBar} aria-label="Active runs" data-testid="active-runs">
+                  <span style={styles.membersLabel}>Active runs:</span>
+                  {activeRuns.length === 0 ? (
+                    <span style={styles.mutedText}>No runs in progress</span>
+                  ) : (
+                    activeRuns.map((r) => {
+                      const text = r.since ? `${r.agentName} · ${timeAgo(r.since)}` : r.agentName
+                      return r.runId ? (
+                        <Link key={r.key} to={liveRunPath(r.namespace, r.runId)} style={styles.activeRunChip} title={r.runId}>
+                          <span style={styles.runningDot} aria-hidden="true" />
+                          {text}
+                        </Link>
+                      ) : (
+                        <span key={r.key} style={styles.activeRunChip}>
+                          <span style={styles.runningDot} aria-hidden="true" />
+                          {text}
+                        </span>
+                      )
+                    })
+                  )}
+                </div>
+              )}
 
               {actionError && (
                 <div role="alert" style={isPhone ? { ...styles.alertBanner, padding: '8px 12px' } : styles.alertBanner}>
@@ -1267,6 +1316,30 @@ const styles: Record<string, CSSProperties> = {
     display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999,
     border: '1px solid var(--ds-border)', background: ds.bg, color: ds.textPrimary, fontSize: 11, flexShrink: 0,
   },
+  runningBadge: { color: ds.accent, fontWeight: 700 },
+  activeRunsBar: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    flexWrap: 'wrap',
+    padding: '8px 20px',
+    borderBottom: '1px solid var(--ds-border)',
+    background: ds.surface,
+    fontSize: 12,
+    flexShrink: 0,
+  },
+  activeRunChip: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '2px 8px',
+    borderRadius: 999,
+    background: 'rgba(59,130,246,.16)',
+    color: ds.accent,
+    fontWeight: 600,
+    textDecoration: 'none',
+  },
+  runningDot: { width: 6, height: 6, borderRadius: '50%', background: ds.accent },
   wakingTag: { fontSize: 10, color: ds.accent, fontWeight: 700, marginLeft: 2 },
   alertBanner: { padding: '8px 20px', background: 'rgba(239,68,68,.12)', color: ds.error, fontSize: 12, borderBottom: '1px solid var(--ds-border)' },
   contentSplit: { flex: 1, display: 'flex', minHeight: 0, minWidth: 0, overflow: 'hidden' },

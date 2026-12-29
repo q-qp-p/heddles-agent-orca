@@ -872,6 +872,7 @@ components:
         idleSandboxTtlSec: { type: integer }
         nextSeq: { type: integer, format: int64 }
         memberCount: { type: integer }
+        activeRunCount: { type: integer }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         closedAt: { type: string, format: date-time }
