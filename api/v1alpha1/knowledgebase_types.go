@@ -348,6 +348,16 @@ type KnowledgeBaseStatus struct {
 	// +optional
 	IngestionSyncTimes map[string]metav1.Time `json:"ingestionSyncTimes,omitempty"`
 
+	// IngestionInputHashes records the SHA-256 fingerprint of the inputs
+	// processed by the last successful ingestion Job per source, keyed by
+	// that source's ingestion Job name. Used alongside IngestionSyncTimes so
+	// one-shot sources (SyncIntervalSeconds == 0) stop after completing
+	// instead of re-creating Jobs on every reconcile, while still triggering
+	// re-ingestion automatically when referenced ConfigMap contents or
+	// ingestion/embedding spec fields change.
+	// +optional
+	IngestionInputHashes map[string]string `json:"ingestionInputHashes,omitempty"`
+
 	// QdrantVersion is the currently running Qdrant version as reported by
 	// the instance's HTTP API (e.g. "1.17.1"). Empty until the first probe.
 	// +optional

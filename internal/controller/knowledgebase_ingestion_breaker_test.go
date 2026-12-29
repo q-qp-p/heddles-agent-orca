@@ -252,11 +252,13 @@ func TestIngestionSyncIntervalElapsed(t *testing.T) {
 		kb   *agentorcav1alpha1.KnowledgeBase
 		want bool
 	}{
-		{"interval 0 always elapsed", kb(0, nil), true},
+		{"one-shot never synced — elapsed", kb(0, nil), true},
+		{"one-shot already synced — not elapsed", kb(0, &fresh), false},
+		{"one-shot already synced long ago — not elapsed", kb(0, &stale), false},
 		{"never synced — elapsed", kb(600, nil), true},
 		{"fresh stamp — not elapsed", kb(600, &fresh), false},
 		{"stale stamp — elapsed", kb(600, &stale), true},
-		{"nil ingestion spec — elapsed", kb(-1, nil), true},
+		{"nil ingestion spec — elapsed", &agentorcav1alpha1.KnowledgeBase{}, true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

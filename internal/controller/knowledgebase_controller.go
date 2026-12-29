@@ -33,6 +33,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -199,9 +200,13 @@ func (r *KnowledgeBaseReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	// Estimate storage usage from PVC capacity and vector data size.
 	kb.Status.StorageUsedPercent = r.estimateStoragePercent(&kb, uint64(kb.Status.EmbeddingDimensions))
 
-	// Single status write for all fields set during this reconcile.
-	if err := r.Status().Patch(ctx, &kb, client.MergeFrom(statusBase)); err != nil {
-		return ctrl.Result{}, err
+	// Single status write for all fields set during this reconcile. Skip when
+	// nothing changed so steady-state reconciles stay read-only and do not
+	// re-trigger Reconcile through status watch events.
+	if !apiequality.Semantic.DeepEqual(statusBase.Status, kb.Status) {
+		if err := r.Status().Patch(ctx, &kb, client.MergeFrom(statusBase)); err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Re-sync if configured, or honor an ingestion failure backoff.
@@ -809,11 +814,13 @@ func (r *KnowledgeBaseReconciler) runIngestion(ctx context.Context, kb *agentorc
 
 	ingestErr := error(nil)
 	minRequeue := time.Duration(0)
+	var activeJobs []string
 
 	// Static sources (ConfigMaps, URLs, S3) are ingested by a single
 	// mcp-ingester Job per KnowledgeBase.
 	sourcesRunning := false
 	if hasStaticSources(kb.Spec.Ingestion) {
+		activeJobs = append(activeJobs, sourcesIngestJobName(kb.Name))
 		done, wait, err := r.runSourcesIngestion(ctx, kb)
 		if err != nil {
 			logger.Error(err, "static-source ingestion failed")
@@ -828,10 +835,11 @@ func (r *KnowledgeBaseReconciler) runIngestion(ctx context.Context, kb *agentorc
 
 	// MCP ingestion Jobs embed and write to Qdrant directly. We always call
 	// runMCPIngestion so that we pick up completed/running Jobs. It is
-	// idempotent: it only creates a new Job when none exists and the sync
-	// interval has elapsed.
+	// idempotent: it only creates a new Job when none exists and inputs
+	// changed or the sync interval has elapsed.
 	mcpJobRunning := false
 	for i, mcpSrc := range kb.Spec.Ingestion.MCP {
+		activeJobs = append(activeJobs, mcpIngestJobName(kb.Name, i))
 		done, wait, err := r.runMCPIngestion(ctx, kb, mcpSrc, i)
 		if err != nil {
 			logger.Error(err, "MCP ingestion failed", "mcpServer", mcpSrc.MCPServerRef)
@@ -849,12 +857,21 @@ func (r *KnowledgeBaseReconciler) runIngestion(ctx context.Context, kb *agentorc
 	}
 
 	// ChunkCount is set by the caller from Qdrant directly (the single
-	// source of truth). Here we just manage LastSyncTime — only on a run
-	// with no orchestration errors, so a failed run doesn't masquerade as a
-	// completed sync and gate the next attempt by the sync interval.
+	// source of truth). Derive LastSyncTime from the latest per-source
+	// completion stamp when nothing is running and no source errored —
+	// never overwrite it with metav1.Now() on steady-state no-op reconciles,
+	// or every reconcile would churn status patches and re-trigger itself.
 	if !sourcesRunning && !mcpJobRunning && ingestErr == nil {
-		now := metav1.Now()
-		kb.Status.LastSyncTime = &now
+		var latest metav1.Time
+		for _, name := range activeJobs {
+			if ts, ok := kb.Status.IngestionSyncTimes[name]; ok && ts.After(latest.Time) {
+				latest = ts
+			}
+		}
+		if !latest.IsZero() && (kb.Status.LastSyncTime == nil || !kb.Status.LastSyncTime.Time.Equal(latest.Time)) {
+			ts := latest
+			kb.Status.LastSyncTime = &ts
+		}
 	}
 	return minRequeue, ingestErr
 }

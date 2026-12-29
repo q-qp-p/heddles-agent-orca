@@ -653,6 +653,18 @@ spec:
                   source's backoff pause (which recreated the runaway Job loop), and
                   concurrent source failures must not amplify each other's counters.
                 type: object
+              ingestionInputHashes:
+                additionalProperties:
+                  type: string
+                description: |-
+                  IngestionInputHashes records the SHA-256 fingerprint of the inputs
+                  processed by the last successful ingestion Job per source, keyed by
+                  that source's ingestion Job name. Used alongside IngestionSyncTimes so
+                  one-shot sources (SyncIntervalSeconds == 0) stop after completing
+                  instead of re-creating Jobs on every reconcile, while still triggering
+                  re-ingestion automatically when referenced ConfigMap contents or
+                  ingestion/embedding spec fields change.
+                type: object
               ingestionSyncTimes:
                 additionalProperties:
                   format: date-time

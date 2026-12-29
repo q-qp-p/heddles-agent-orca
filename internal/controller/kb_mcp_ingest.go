@@ -18,9 +18,14 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hash"
 	"slices"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,6 +84,12 @@ const (
 	// (both MCP and static-source Jobs). Defined in the security package so the
 	// ingestion NetworkPolicy pod selector matches the Job pod labels.
 	labelKBMCPIngest = security.LabelKBIngest
+
+	// annotationIngestionInputHash records the input fingerprint a Job was
+	// created for, so handleExistingJob stamps the exact inputs that Job
+	// actually processed (preventing lost updates if a ConfigMap or spec
+	// changes while the Job is in flight).
+	annotationIngestionInputHash = "agentorca.io/ingestion-input-hash"
 )
 
 // mcpIngestConfig mirrors the IngestConfig struct in cmd/mcp-ingester/main.go.
@@ -173,7 +184,14 @@ func (r *KnowledgeBaseReconciler) runMCPIngestion(
 	var existingJob batchv1.Job
 	err = r.Get(ctx, client.ObjectKey{Name: jobName, Namespace: kb.Namespace}, &existingJob)
 	if err == nil {
-		return r.handleExistingJob(ctx, kb, &existingJob)
+		done, wait, herr := r.handleExistingJob(ctx, kb, &existingJob)
+		if herr == nil && done && kb.Status.IngestionInputHashes[jobName] == "" {
+			if kb.Status.IngestionInputHashes == nil {
+				kb.Status.IngestionInputHashes = make(map[string]string, 1)
+			}
+			kb.Status.IngestionInputHashes[jobName] = mcpSourceInputHash(kb, src)
+		}
+		return done, wait, herr
 	}
 	if !apierrors.IsNotFound(err) {
 		return false, 0, fmt.Errorf("checking existing Job: %w", err)
@@ -188,9 +206,10 @@ func (r *KnowledgeBaseReconciler) runMCPIngestion(
 		return false, wait, nil
 	}
 
-	// Only create a new one if this source's sync interval has elapsed
-	// (per-source stamps: a failing sibling can't starve this cadence).
-	if !ingestionSyncIntervalElapsed(kb, jobName) {
+	// Only create a new Job if inputs changed or this source's sync interval
+	// has elapsed (per-source stamps: a failing sibling can't starve this cadence).
+	inputHash := mcpSourceInputHash(kb, src)
+	if !shouldRunIngestion(kb, jobName, inputHash) {
 		return true, 0, nil
 	}
 
@@ -244,6 +263,7 @@ func (r *KnowledgeBaseReconciler) runMCPIngestion(
 
 	// Build and create the Job.
 	job := r.buildIngestJob(kb, toolCR, &src, &mp, jobName, configCMName)
+	job.Annotations = map[string]string{annotationIngestionInputHash: inputHash}
 	if err := tenancy.SetControllerReference(kb, job, r.Scheme); err != nil {
 		return false, 0, fmt.Errorf("setting owner ref on Job: %w", err)
 	}
@@ -276,10 +296,23 @@ func (r *KnowledgeBaseReconciler) handleExistingJob(
 		delete(kb.Status.IngestionBreakers, job.Name)
 		// Stamp this source's successful sync for the per-source sync-interval
 		// gate (a failing sibling must not starve this source's cadence).
+		// Avoid re-bumping the timestamp if a terminating Job triggers one
+		// extra reconcile while its finalizers clear.
 		if kb.Status.IngestionSyncTimes == nil {
 			kb.Status.IngestionSyncTimes = make(map[string]metav1.Time, 1)
 		}
-		kb.Status.IngestionSyncTimes[job.Name] = metav1.Now()
+		if _, stamped := kb.Status.IngestionSyncTimes[job.Name]; job.DeletionTimestamp.IsZero() || !stamped {
+			kb.Status.IngestionSyncTimes[job.Name] = metav1.Now()
+		}
+		// Record the input fingerprint that this Job was launched for, so
+		// one-shot sources stop after completing and mid-flight ConfigMap
+		// updates still trigger a follow-up Job.
+		if h := job.Annotations[annotationIngestionInputHash]; h != "" {
+			if kb.Status.IngestionInputHashes == nil {
+				kb.Status.IngestionInputHashes = make(map[string]string, 1)
+			}
+			kb.Status.IngestionInputHashes[job.Name] = h
+		}
 		return true, 0, nil
 	}
 
@@ -313,24 +346,53 @@ func (r *KnowledgeBaseReconciler) handleExistingJob(
 	return false, 0, nil
 }
 
-// ingestionSyncIntervalElapsed reports whether a source's sync interval has
-// elapsed (or no interval is configured, or the source never synced). It
-// reads the per-source stamp so a persistently failing sibling — which keeps
-// the KB-level LastSyncTime from advancing — cannot re-create a healthy
-// source's Job on every controller resync.
+// ingestionSyncIntervalElapsed reports whether a source's periodic sync
+// interval has elapsed (or the source has never synced). SyncIntervalSeconds
+// <= 0 means one-shot (see IngestionConfig.SyncIntervalSeconds): it returns
+// true until the source has synced once, and false thereafter. It reads the
+// per-source stamp so a persistently failing sibling — which keeps the
+// KB-level LastSyncTime from advancing — cannot re-create a healthy source's
+// Job on every controller resync.
 func ingestionSyncIntervalElapsed(kb *agentorcav1alpha1.KnowledgeBase, jobName string) bool {
 	if kb.Spec.Ingestion == nil {
-		return true
-	}
-	interval := time.Duration(kb.Spec.Ingestion.SyncIntervalSeconds) * time.Second
-	if interval <= 0 {
 		return true
 	}
 	last, ok := kb.Status.IngestionSyncTimes[jobName]
 	if !ok {
 		return true
 	}
+	interval := time.Duration(kb.Spec.Ingestion.SyncIntervalSeconds) * time.Second
+	if interval <= 0 {
+		return false
+	}
 	return time.Since(last.Time) >= interval
+}
+
+// shouldRunIngestion reports whether a source should launch a new ingestion
+// Job now. A source runs when:
+//   - it has never completed a sync (no IngestionSyncTimes stamp);
+//   - its input fingerprint changed since the last completed sync (e.g. a
+//     referenced ConfigMap or ingestion spec was modified), even when
+//     SyncIntervalSeconds == 0 ("one-shot") or before the periodic interval
+//     elapses;
+//   - it is a one-shot source upgrading from an operator version that did not
+//     record IngestionInputHashes yet (runs once to establish the baseline
+//     fingerprint so subsequent ConfigMap edits are detected); or
+//   - its periodic sync interval has elapsed.
+func shouldRunIngestion(kb *agentorcav1alpha1.KnowledgeBase, jobName, currentHash string) bool {
+	if _, synced := kb.Status.IngestionSyncTimes[jobName]; !synced {
+		return true
+	}
+	if currentHash != "" {
+		lastHash := kb.Status.IngestionInputHashes[jobName]
+		if lastHash != "" && lastHash != currentHash {
+			return true
+		}
+		if lastHash == "" && (kb.Spec.Ingestion == nil || kb.Spec.Ingestion.SyncIntervalSeconds <= 0) {
+			return true
+		}
+	}
+	return ingestionSyncIntervalElapsed(kb, jobName)
 }
 
 // ingestionPaused returns the remaining backoff pause for a source's Job, or
@@ -445,6 +507,119 @@ func (r *KnowledgeBaseReconciler) cleanupIngestResources(ctx context.Context, na
 	}
 }
 
+// staticSourcesInputHash returns a deterministic SHA-256 fingerprint of all
+// inputs to a KnowledgeBase's static-source ingestion Job: the ingestion spec
+// (URLs, S3 config, ConfigMapRefs), relevant embedding/collection settings,
+// and the current data of each referenced ConfigMap. Streaming directly into
+// the digest avoids allocating a full copy of large ConfigMap payloads.
+func (r *KnowledgeBaseReconciler) staticSourcesInputHash(ctx context.Context, kb *agentorcav1alpha1.KnowledgeBase) (string, error) {
+	h := sha256.New()
+	writeHashField(h, "chunkSize", strconv.Itoa(kb.Spec.Embedding.ChunkSize))
+	writeHashField(h, "chunkOverlap", strconv.Itoa(kb.Spec.Embedding.ChunkOverlap))
+	writeHashField(h, "collection", kb.Status.CollectionName)
+
+	ing := kb.Spec.Ingestion
+	if ing != nil {
+		for _, u := range ing.URLs {
+			writeHashField(h, "url", u)
+		}
+		if ing.S3 != nil {
+			writeHashField(h, "s3.bucket", ing.S3.Bucket)
+			writeHashField(h, "s3.prefix", ing.S3.Prefix)
+			writeHashField(h, "s3.region", ing.S3.Region)
+			writeHashField(h, "s3.endpoint", ing.S3.Endpoint)
+			if ing.S3.SecretRef != nil {
+				writeHashField(h, "s3.secret", ing.S3.SecretRef.Name)
+				writeHashField(h, "s3.secretKey", ing.S3.SecretRef.Key)
+			}
+		}
+		for _, ref := range ing.ConfigMapRefs {
+			var cm corev1.ConfigMap
+			err := r.Get(ctx, client.ObjectKey{Name: ref.Name, Namespace: kb.Namespace}, &cm)
+			if apierrors.IsNotFound(err) {
+				writeHashField(h, "cm.missing", ref.Name)
+				continue
+			}
+			if err != nil {
+				return "", fmt.Errorf("reading ConfigMap %q for ingestion hash: %w", ref.Name, err)
+			}
+			writeHashField(h, "cm.present", ref.Name)
+			dataKeys := make([]string, 0, len(cm.Data))
+			for k := range cm.Data {
+				dataKeys = append(dataKeys, k)
+			}
+			sort.Strings(dataKeys)
+			for _, k := range dataKeys {
+				writeHashField(h, "cm.data.key", k)
+				writeHashField(h, "cm.data.val", cm.Data[k])
+			}
+			binKeys := make([]string, 0, len(cm.BinaryData))
+			for k := range cm.BinaryData {
+				binKeys = append(binKeys, k)
+			}
+			sort.Strings(binKeys)
+			for _, k := range binKeys {
+				writeHashField(h, "cm.bin.key", k)
+				writeHashBytes(h, "cm.bin.val", cm.BinaryData[k])
+			}
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// mcpSourceInputHash returns a deterministic SHA-256 fingerprint of the
+// ingestion spec for a single MCPIngestionSource and the KB's chunking/
+// collection settings.
+func mcpSourceInputHash(kb *agentorcav1alpha1.KnowledgeBase, src agentorcav1alpha1.MCPIngestionSource) string {
+	h := sha256.New()
+	writeHashField(h, "chunkSize", strconv.Itoa(kb.Spec.Embedding.ChunkSize))
+	writeHashField(h, "chunkOverlap", strconv.Itoa(kb.Spec.Embedding.ChunkOverlap))
+	writeHashField(h, "collection", kb.Status.CollectionName)
+	writeHashField(h, "mcpServerRef", src.MCPServerRef)
+	if src.Discover != nil {
+		writeHashField(h, "discover.tool", src.Discover.Tool)
+		if src.Discover.Arguments != nil {
+			writeHashBytes(h, "discover.args", src.Discover.Arguments.Raw)
+		}
+	}
+	writeHashField(h, "itemExtractor", src.ItemExtractor)
+	writeHashField(h, "itemField", src.ItemField)
+	if src.ItemFilter != nil {
+		writeHashField(h, "itemFilter.key", src.ItemFilter.Key)
+		writeHashField(h, "itemFilter.val", src.ItemFilter.Value)
+	}
+	writeHashField(h, "discoverRecursive", strconv.FormatBool(src.DiscoverRecursive))
+	if src.DirectoryFilter != nil {
+		writeHashField(h, "dirFilter.key", src.DirectoryFilter.Key)
+		writeHashField(h, "dirFilter.val", src.DirectoryFilter.Value)
+	}
+	for _, p := range src.IncludePatterns {
+		writeHashField(h, "include", p)
+	}
+	for _, p := range src.ExcludePatterns {
+		writeHashField(h, "exclude", p)
+	}
+	writeHashField(h, "fetch.tool", src.Fetch.Tool)
+	if src.Fetch.Arguments != nil {
+		writeHashBytes(h, "fetch.args", src.Fetch.Arguments.Raw)
+	}
+	writeHashField(h, "maxItems", strconv.Itoa(src.MaxItems))
+	writeHashField(h, "docIDTemplate", src.DocumentIDTemplate)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func writeHashField(h hash.Hash, tag, value string) {
+	_, _ = fmt.Fprintf(h, "%d:%s=%d:", len(tag), tag, len(value))
+	_, _ = h.Write([]byte(value))
+	_, _ = h.Write([]byte{'\n'})
+}
+
+func writeHashBytes(h hash.Hash, tag string, value []byte) {
+	_, _ = fmt.Fprintf(h, "%d:%s=%d:", len(tag), tag, len(value))
+	_, _ = h.Write(value)
+	_, _ = h.Write([]byte{'\n'})
+}
+
 // hasStaticSources reports whether the ingestion config declares any
 // ConfigMap, URL, or S3 sources (i.e. anything ingested by the static-source
 // Job rather than an MCP Job).
@@ -471,7 +646,16 @@ func (r *KnowledgeBaseReconciler) runSourcesIngestion(ctx context.Context, kb *a
 	var existingJob batchv1.Job
 	err := r.Get(ctx, client.ObjectKey{Name: jobName, Namespace: kb.Namespace}, &existingJob)
 	if err == nil {
-		return r.handleExistingJob(ctx, kb, &existingJob)
+		done, wait, herr := r.handleExistingJob(ctx, kb, &existingJob)
+		if herr == nil && done && kb.Status.IngestionInputHashes[jobName] == "" {
+			if h, hashErr := r.staticSourcesInputHash(ctx, kb); hashErr == nil && h != "" {
+				if kb.Status.IngestionInputHashes == nil {
+					kb.Status.IngestionInputHashes = make(map[string]string, 1)
+				}
+				kb.Status.IngestionInputHashes[jobName] = h
+			}
+		}
+		return done, wait, herr
 	}
 	if !apierrors.IsNotFound(err) {
 		return false, 0, fmt.Errorf("checking existing Job: %w", err)
@@ -486,9 +670,13 @@ func (r *KnowledgeBaseReconciler) runSourcesIngestion(ctx context.Context, kb *a
 		return false, wait, nil
 	}
 
-	// Only create a new one if this source's sync interval has elapsed
-	// (per-source stamps: a failing sibling can't starve this cadence).
-	if !ingestionSyncIntervalElapsed(kb, jobName) {
+	// Only create a new Job if inputs changed or this source's sync interval
+	// has elapsed (per-source stamps: a failing sibling can't starve this cadence).
+	inputHash, err := r.staticSourcesInputHash(ctx, kb)
+	if err != nil {
+		return false, 0, err
+	}
+	if !shouldRunIngestion(kb, jobName, inputHash) {
 		return true, 0, nil
 	}
 
@@ -537,6 +725,7 @@ func (r *KnowledgeBaseReconciler) runSourcesIngestion(ctx context.Context, kb *a
 
 	// Build and create the Job.
 	job := r.buildSourcesIngestJob(kb, &mp, jobName, configCMName)
+	job.Annotations = map[string]string{annotationIngestionInputHash: inputHash}
 	if err := tenancy.SetControllerReference(kb, job, r.Scheme); err != nil {
 		return false, 0, fmt.Errorf("setting owner ref on Job: %w", err)
 	}

@@ -2205,6 +2205,13 @@ func (in *KnowledgeBaseStatus) DeepCopyInto(out *KnowledgeBaseStatus) {
 			(*out)[key] = *val.DeepCopy()
 		}
 	}
+	if in.IngestionInputHashes != nil {
+		in, out := &in.IngestionInputHashes, &out.IngestionInputHashes
+		*out = make(map[string]string, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	if in.Conditions != nil {
 		in, out := &in.Conditions, &out.Conditions
 		*out = make([]v1.Condition, len(*in))
