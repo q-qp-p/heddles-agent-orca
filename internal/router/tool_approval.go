@@ -24,7 +24,8 @@ package router
 // this request. The router polls until the approval is decided. A rejection, a
 // timeout or an unreachable approval service means the tool does not run (it
 // fails closed) and the model gets an error it can act on; the run goes on.
-// Built-in tools and tools the agent runs itself (localTools) are not gated.
+// Built-in tools are gated like any other tool that has a definition; tools
+// the agent runs itself (localTools) are not gated.
 
 import (
 	"context"
@@ -34,6 +35,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -132,6 +134,11 @@ func (r *Router) findToolDefinition(name string) *ToolDefinition {
 		if r.cfg.ToolDefinitions[i].Name == name {
 			return &r.cfg.ToolDefinitions[i]
 		}
+	}
+	// Built-in tools are defined with a leading underscore but may be called
+	// without it.
+	if !strings.HasPrefix(name, "_") {
+		return r.findToolDefinition("_" + name)
 	}
 	return nil
 }

@@ -321,3 +321,26 @@ func TestApprovalRequestNamesTheServerOfAnMCPTool(t *testing.T) {
 		t.Errorf("approval request = %v, want the tool and its server", svc.posts)
 	}
 }
+
+// Built-in tools (handled by the router itself) are gated like any other tool
+// with a definition: a refusal or a rejection means they do not run, whether
+// they are called with or without the leading underscore.
+func TestBuiltinToolsHonourTheGate(t *testing.T) {
+	for _, name := range []string{"_spawn", "spawn", "_sandbox_exec", sandboxExecToolName, fsToolNameWrite, "_fs_write_text_file"} {
+		for mode, status := range map[string]string{"deny": "pending", "approve": "rejected"} {
+			svc := newFakeApprovalService(t, status)
+			r, _ := toolRouter(t, svc, &ToolApprovalConfig{Unclassified: mode}, "")
+			r.cfg.ToolDefinitions = []ToolDefinition{
+				{Name: "_spawn", BackendType: backendTypeBuiltin},
+				{Name: "_sandbox_exec", BackendType: backendTypeBuiltin},
+				{Name: sandboxExecToolName, BackendType: backendTypeBuiltin},
+				{Name: fsToolNameWrite, BackendType: backendTypeBuiltin},
+				{Name: "_fs_write_text_file", BackendType: backendTypeBuiltin},
+			}
+			got := r.dispatchToolCall(context.Background(), ToolCall{ID: "c", Type: "function", Function: FunctionCall{Name: name, Arguments: `{}`}})
+			if !strings.Contains(got, "was not run") {
+				t.Errorf("%s with %s policy: result = %q, want the call refused", name, mode, got)
+			}
+		}
+	}
+}

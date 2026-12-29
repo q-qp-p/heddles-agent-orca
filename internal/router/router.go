@@ -2581,102 +2581,104 @@ func (r *Router) dispatchToolCall(ctx context.Context, tc ToolCall) string { //n
 		tc.Function.Name == sandboxExecToolName || tc.Function.Name == "_"+sandboxExecToolName ||
 		tc.Function.Name == localExecToolName || tc.Function.Name == "_"+localExecToolName
 	boardLongPollTool := tc.Function.Name == builtinToolBoardRead || tc.Function.Name == mcpToolBoardRead
-	switch tc.Function.Name {
-	case "_handoff", "handoff":
-		result = r.executeHandoff(toolCtx, tc.Function.Arguments)
-	case "_clarify", "clarify":
-		result = r.executeClarify(toolCtx, tc.Function.Arguments)
-	case "_done", "done":
-		result = r.executeDone(toolCtx, tc.Function.Arguments)
-	case "_fail", "fail":
-		result = r.executeFail(toolCtx, tc.Function.Arguments)
-	case "_spawn", "spawn":
-		result = r.executeSpawn(toolCtx, tc.Function.Arguments)
-	case "_create_workflow", "create_workflow":
-		result = r.executeCreateWorkflow(toolCtx, tc.Function.Arguments)
-	case "_emit_event", "emit_event":
-		result = r.executeEmitEvent(toolCtx, tc.Function.Arguments)
-	case "_mcp_read_resource", "mcp_read_resource":
-		result = r.executeMCPResource(toolCtx, tc.Function.Arguments)
-	case "_propose_step", "propose_step":
-		result = r.executeProposeStep(toolCtx, tc.Function.Arguments)
-	case "_write_state", "write_state":
-		result = r.executeWriteState(toolCtx, tc.Function.Arguments)
-	case "_read_state", "read_state":
-		result = r.executeReadState(toolCtx, tc.Function.Arguments)
-	case "_list_state", "list_state":
-		result = r.executeListState(toolCtx, tc.Function.Arguments)
-	case "_delete_state", "delete_state":
-		result = r.executeDeleteState(toolCtx, tc.Function.Arguments)
-	case "_search_history", "search_history":
-		result = r.executeSearchHistory(toolCtx, tc.Function.Arguments)
-	case "_rag_search", "rag_search":
-		result = r.executeRAGSearch(toolCtx, tc.Function.Arguments)
-	case "_rag_ingest", "rag_ingest":
-		result = r.executeRAGIngest(toolCtx, tc.Function.Arguments)
-	case "_webhook_notify", "webhook_notify":
-		result = r.executeWebhookNotify(toolCtx, tc.Function.Arguments)
-	case "_memory_store", "memory_store":
-		result = r.executeMemoryStore(toolCtx, tc.Function.Arguments)
-	case "_propose_fix", "propose_fix":
-		result = r.executeProposeFix(toolCtx, tc.Function.Arguments)
-	case "_confirm_fix", "confirm_fix":
-		result = r.executeConfirmFix(toolCtx, tc.Function.Arguments)
-	case "_list_resources", "list_resources":
-		result = r.executeListResources(toolCtx, tc.Function.Arguments)
-	case fsToolNameRead, "_fs_read_text_file":
-		result = r.executeFSRead(ctx, tc.Function.Arguments)
-	case fsToolNameList, "_fs_list_dir":
-		result = r.executeFSList(ctx, tc.Function.Arguments)
-	case fsToolNameWrite, "_fs_write_text_file":
-		result = r.executeFSWrite(ctx, tc.Function.Arguments)
-	case sandboxExecToolName, "_" + sandboxExecToolName:
-		result = r.executeSandboxExec(ctx, tc.Function.Arguments)
-	case localExecToolName, "_" + localExecToolName:
-		result = r.executeLocalExec(ctx, tc.Function.Arguments)
-	case builtinToolBoardRead, mcpToolBoardRead:
-		// Long-poll read (up to 25s) runs on its own deadline rather than the
-		// generic toolTimeout so blocking reads are not prematurely cancelled.
-		result = r.executeBoardRead(ctx, tc.Function.Arguments)
-	case "_board_create", mcpToolBoardCreate,
-		"_board_list", mcpToolBoardList,
-		"_board_post", mcpToolBoardPost,
-		"_board_invite", mcpToolBoardInvite,
-		"_board_close", mcpToolBoardClose,
-		"_artifact_put", mcpToolArtifactPut,
-		"_artifact_get", mcpToolArtifactGet,
-		"_artifact_list", mcpToolArtifactList:
-		result = r.executeBoardBuiltin(toolCtx, tc.Function.Name, tc.Function.Arguments)
-	default:
-		// Find the tool definition.
-		found := false
-		for _, td := range r.cfg.ToolDefinitions {
-			if td.Name == tc.Function.Name {
-				found = true
-				if gated != "" {
-					result = gated
+	// A refused or unapproved call never reaches a tool: built-in tools are
+	// gated exactly like operator-defined ones.
+	if gated != "" {
+		result = gated
+	} else {
+		switch tc.Function.Name {
+		case "_handoff", "handoff":
+			result = r.executeHandoff(toolCtx, tc.Function.Arguments)
+		case "_clarify", "clarify":
+			result = r.executeClarify(toolCtx, tc.Function.Arguments)
+		case "_done", "done":
+			result = r.executeDone(toolCtx, tc.Function.Arguments)
+		case "_fail", "fail":
+			result = r.executeFail(toolCtx, tc.Function.Arguments)
+		case "_spawn", "spawn":
+			result = r.executeSpawn(toolCtx, tc.Function.Arguments)
+		case "_create_workflow", "create_workflow":
+			result = r.executeCreateWorkflow(toolCtx, tc.Function.Arguments)
+		case "_emit_event", "emit_event":
+			result = r.executeEmitEvent(toolCtx, tc.Function.Arguments)
+		case "_mcp_read_resource", "mcp_read_resource":
+			result = r.executeMCPResource(toolCtx, tc.Function.Arguments)
+		case "_propose_step", "propose_step":
+			result = r.executeProposeStep(toolCtx, tc.Function.Arguments)
+		case "_write_state", "write_state":
+			result = r.executeWriteState(toolCtx, tc.Function.Arguments)
+		case "_read_state", "read_state":
+			result = r.executeReadState(toolCtx, tc.Function.Arguments)
+		case "_list_state", "list_state":
+			result = r.executeListState(toolCtx, tc.Function.Arguments)
+		case "_delete_state", "delete_state":
+			result = r.executeDeleteState(toolCtx, tc.Function.Arguments)
+		case "_search_history", "search_history":
+			result = r.executeSearchHistory(toolCtx, tc.Function.Arguments)
+		case "_rag_search", "rag_search":
+			result = r.executeRAGSearch(toolCtx, tc.Function.Arguments)
+		case "_rag_ingest", "rag_ingest":
+			result = r.executeRAGIngest(toolCtx, tc.Function.Arguments)
+		case "_webhook_notify", "webhook_notify":
+			result = r.executeWebhookNotify(toolCtx, tc.Function.Arguments)
+		case "_memory_store", "memory_store":
+			result = r.executeMemoryStore(toolCtx, tc.Function.Arguments)
+		case "_propose_fix", "propose_fix":
+			result = r.executeProposeFix(toolCtx, tc.Function.Arguments)
+		case "_confirm_fix", "confirm_fix":
+			result = r.executeConfirmFix(toolCtx, tc.Function.Arguments)
+		case "_list_resources", "list_resources":
+			result = r.executeListResources(toolCtx, tc.Function.Arguments)
+		case fsToolNameRead, "_fs_read_text_file":
+			result = r.executeFSRead(ctx, tc.Function.Arguments)
+		case fsToolNameList, "_fs_list_dir":
+			result = r.executeFSList(ctx, tc.Function.Arguments)
+		case fsToolNameWrite, "_fs_write_text_file":
+			result = r.executeFSWrite(ctx, tc.Function.Arguments)
+		case sandboxExecToolName, "_" + sandboxExecToolName:
+			result = r.executeSandboxExec(ctx, tc.Function.Arguments)
+		case localExecToolName, "_" + localExecToolName:
+			result = r.executeLocalExec(ctx, tc.Function.Arguments)
+		case builtinToolBoardRead, mcpToolBoardRead:
+			// Long-poll read (up to 25s) runs on its own deadline rather than the
+			// generic toolTimeout so blocking reads are not prematurely cancelled.
+			result = r.executeBoardRead(ctx, tc.Function.Arguments)
+		case "_board_create", mcpToolBoardCreate,
+			"_board_list", mcpToolBoardList,
+			"_board_post", mcpToolBoardPost,
+			"_board_invite", mcpToolBoardInvite,
+			"_board_close", mcpToolBoardClose,
+			"_artifact_put", mcpToolArtifactPut,
+			"_artifact_get", mcpToolArtifactGet,
+			"_artifact_list", mcpToolArtifactList:
+			result = r.executeBoardBuiltin(toolCtx, tc.Function.Name, tc.Function.Arguments)
+		default:
+			// Find the tool definition.
+			found := false
+			for _, td := range r.cfg.ToolDefinitions {
+				if td.Name == tc.Function.Name {
+					found = true
+					switch td.BackendType {
+					case backendTypeMCP:
+						result, appUrl = r.callMCPTool(toolCtx, td, tc.Function.Arguments)
+					case backendTypeBuiltin:
+						// The operator injected a builtin this router build doesn't
+						// know (operator newer than the model-router image). Say so
+						// instead of a cryptic executor error.
+						result = fmt.Sprintf(
+							`{"error": "builtin tool %q is not implemented by this model-router build; rebuild and redeploy the model-router image to match the operator"}`, //nolint:lll
+							tc.Function.Name)
+						slog.Warn("builtin tool not implemented by this router build (operator/router version skew)",
+							"tool", tc.Function.Name, "run", r.cfg.RunName)
+					default:
+						result = r.executeToolBackend(toolCtx, td, tc.Function.Arguments)
+					}
 					break
 				}
-				switch td.BackendType {
-				case backendTypeMCP:
-					result, appUrl = r.callMCPTool(toolCtx, td, tc.Function.Arguments)
-				case backendTypeBuiltin:
-					// The operator injected a builtin this router build doesn't
-					// know (operator newer than the model-router image). Say so
-					// instead of a cryptic executor error.
-					result = fmt.Sprintf(
-						`{"error": "builtin tool %q is not implemented by this model-router build; rebuild and redeploy the model-router image to match the operator"}`, //nolint:lll
-						tc.Function.Name)
-					slog.Warn("builtin tool not implemented by this router build (operator/router version skew)",
-						"tool", tc.Function.Name, "run", r.cfg.RunName)
-				default:
-					result = r.executeToolBackend(toolCtx, td, tc.Function.Arguments)
-				}
-				break
 			}
-		}
-		if !found {
-			result = fmt.Sprintf(`{"error": "unknown tool %q"}`, tc.Function.Name)
+			if !found {
+				result = fmt.Sprintf(`{"error": "unknown tool %q"}`, tc.Function.Name)
+			}
 		}
 	}
 
