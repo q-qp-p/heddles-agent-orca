@@ -388,7 +388,7 @@ func (s *redisStore) DeleteKey(ctx context.Context, key string) error {
 
 func (s *redisStore) SaveTraceEvent(ctx context.Context, key string, eventJSON string) error {
 	expiry := 24 * time.Hour
-	eventJSON = redact.TraceEvent(eventJSON)
+	eventJSON = stampTraceTime(redact.TraceEvent(eventJSON), time.Now())
 	if err := s.client.XAdd(ctx, &redis.XAddArgs{
 		Stream: key,
 		MaxLen: s.tokenStreamMaxLen,

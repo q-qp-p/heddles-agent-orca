@@ -232,8 +232,9 @@ function TraceMarkdown({ children }: { children: string }) {
 function TraceRow({ entry, markdown, feedback }: { entry: TraceEntry; markdown: boolean; feedback: RunFeedback | null }) {
   const { isPhone } = useViewport()
   const { event, ts } = entry
-  // A harness step carries the CLI's own time; the trace's time is when the operator polled.
-  const reported = event.type === 'harness' && event.time ? new Date(event.time) : null
+  // A stored event carries its own time; ts is only when this browser received it.
+  const own = (event as { time?: unknown }).time
+  const reported = typeof own === 'string' && own ? new Date(own) : null
   const time = (reported && !Number.isNaN(reported.getTime()) ? reported.toISOString() : ts).slice(11, 23)
   const childLabel = entry.childRunName
     ? <span style={s.childBadge}>{entry.childRunName.split('-').slice(-2).join('-')}</span>
