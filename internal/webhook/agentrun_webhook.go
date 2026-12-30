@@ -37,6 +37,7 @@ import (
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -135,6 +136,18 @@ func (v *AgentValidator) Handle(ctx context.Context, req admission.Request) admi
 	var agent agentorcav1alpha1.Agent
 	if err := v.Decoder.DecodeRaw(req.Object, &agent); err != nil {
 		return admission.Errored(http.StatusBadRequest, err)
+	}
+
+	// An agent being deleted still has to drop its finalizer, even when what it
+	// refers to is gone. Only an unchanged spec skips validation.
+	if agent.DeletionTimestamp != nil && req.Operation == admissionv1.Update {
+		var old agentorcav1alpha1.Agent
+		if err := v.Decoder.DecodeRaw(req.OldObject, &old); err != nil {
+			return admission.Errored(http.StatusBadRequest, err)
+		}
+		if equality.Semantic.DeepEqual(old.Spec, agent.Spec) {
+			return admission.Allowed("ok")
+		}
 	}
 
 	if err := v.validate(ctx, &agent); err != nil {

@@ -18,13 +18,16 @@ package webhook
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
+	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 
 	agentorcav1alpha1 "github.com/heddles/agent-orca/api/v1alpha1"
 	"github.com/heddles/agent-orca/internal/security"
@@ -346,5 +349,45 @@ func TestAgentValidatorShell(t *testing.T) {
 				t.Errorf("validate() = %v, want %q", err, tc.errSubstr)
 			}
 		})
+	}
+}
+
+// A deleted agent whose SandboxClass is gone must still be able to drop its
+// finalizer, but not to change its spec.
+func TestAgentValidatorAllowsDeletingAgent(t *testing.T) {
+	v := newLabelledValidator("team", nil)
+	scheme := runtime.NewScheme()
+	_ = agentorcav1alpha1.AddToScheme(scheme)
+	v.Decoder = admission.NewDecoder(scheme)
+
+	// No OCIRef, so validation itself would refuse this agent.
+	old := agentorcav1alpha1.Agent{
+		TypeMeta:   metav1.TypeMeta{APIVersion: agentorcav1alpha1.GroupVersion.String(), Kind: "Agent"},
+		ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "team", Finalizers: []string{"agentorca.io/agent-cleanup"}},
+	}
+	now := metav1.Now()
+	deleting := *old.DeepCopy()
+	deleting.DeletionTimestamp, deleting.Finalizers = &now, nil
+
+	handle := func(obj agentorcav1alpha1.Agent) bool {
+		raw := func(a agentorcav1alpha1.Agent) runtime.RawExtension {
+			b, err := json.Marshal(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return runtime.RawExtension{Raw: b}
+		}
+		return v.Handle(context.Background(), admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+			Operation: admissionv1.Update, Object: raw(obj), OldObject: raw(old),
+		}}).Allowed
+	}
+
+	if !handle(deleting) {
+		t.Fatal("removing the finalizer of a deleted agent was denied")
+	}
+	changed := *deleting.DeepCopy()
+	changed.Spec.ModelSelectorRef = "other"
+	if handle(changed) {
+		t.Fatal("changing the spec of a deleted agent skipped validation")
 	}
 }

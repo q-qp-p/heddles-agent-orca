@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- An Agent that was deleted after something it refers to (such as its SandboxClass) was removed stayed in Terminating: the admission webhook refused the finalizer removal. It now allows updates of a deleted Agent that leave the spec unchanged.
 - The Runs screen fetches only the page it shows. Before, every refresh listed every AgentRun in the cluster and read as many archived runs again. New `GET /api/runs/page` merges, filters and pages live and archived runs on the server.
 
 ### Changed
